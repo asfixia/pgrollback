@@ -478,13 +478,11 @@ func (p *proxyConnection) handleMessageParse(testID string, msg *pgproto3.Parse)
 	backendName := p.backendStmtName(msg.Name)
 	session.DB.LockRun()
 	defer session.DB.UnlockRun()
-	var existingSD *pgconn.StatementDescription
-	if msg.Name != "" {
-		existingSD = p.GetStatementDescriptionLocked(msg.Name)
-	}
+	// A new Parse replaces the statement of the same name; for the unnamed one that is every Parse.
+	existingSD := p.GetStatementDescriptionLocked(msg.Name)
 	pgConn := session.DB.PgConnLocked()
 	ctx := session.Context()
-	if msg.Name != "" && existingSD != nil && pgConn != nil {
+	if existingSD != nil && pgConn != nil {
 		_ = pgConn.Deallocate(ctx, backendName)
 	}
 	if pgConn == nil {

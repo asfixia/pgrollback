@@ -115,12 +115,15 @@ func (p *proxyConnection) connectionID() ConnectionID {
 	return ConnectionID(uintptr(unsafe.Pointer(p)))
 }
 
-// backendStmtName returns the name to use on the backend for a client statement name.
-// Empty name stays empty (unnamed statement per protocol). Named statements are prefixed so
-// multiple connections sharing the same backend do not collide.
+// backendStmtName returns the name to use on the backend for a client statement name. Named
+// statements are prefixed so multiple connections sharing the same backend do not collide.
+//
+// The client's unnamed statement gets a backend name too: PostgreSQL drops its own unnamed
+// statement on the next simple Query (the proxy runs guard savepoints between Parse and Execute)
+// and the other client connections of the sandbox share it. "u" cannot collide with "c%d_name".
 func (p *proxyConnection) backendStmtName(clientName string) string {
 	if clientName == "" {
-		return ""
+		return fmt.Sprintf("u%d", p.connectionID())
 	}
 	return fmt.Sprintf("c%d_%s", p.connectionID(), clientName)
 }
