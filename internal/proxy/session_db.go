@@ -361,13 +361,19 @@ func commitSavePoint(ctx context.Context, savepoint pgx.Tx) {
 	}
 }
 
+// SafeQuery runs sql inside a guard savepoint. The session stays locked until the returned rows
+// are closed: they keep the shared PostgreSQL connection busy until then, and another client
+// connection of this sandbox using it meanwhile gets "conn busy". Callers must Close the rows.
 func (d *realSessionDB) SafeQuery(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	d.Gui.incRunningQueryCount()
-	defer d.Gui.decRunningQueryCount()
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	release := func() {
+		d.mu.Unlock()
+		d.Gui.decRunningQueryCount()
+	}
 	savePoint, err := d.tx.Begin(ctx)
 	if err != nil || savePoint == nil {
+		release()
 		return nil, fmt.Errorf("Falha ao iniciar savepoint de guarda: %w, sql: '''%s'''", err, sql)
 	}
 	rows, err := savePoint.Query(ctx, sql, args...)
@@ -384,6 +390,7 @@ func (d *realSessionDB) SafeQuery(ctx context.Context, sql string, args ...any) 
 	}*/
 
 	if len(errList) > 0 {
+		release()
 		errList = append(errList, fmt.Errorf("For sql: %s", sql))
 		return nil, errors.Join(errList...)
 	}
@@ -392,6 +399,7 @@ func (d *realSessionDB) SafeQuery(ctx context.Context, sql string, args ...any) 
 		ctx:       ctx,
 		tx:        d.tx,
 		savePoint: savePoint,
+		release:   release,
 	}, nil
 }
 

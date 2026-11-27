@@ -24,6 +24,7 @@ type guardedRows struct {
 	tx        pgxQueryer
 	savePoint pgx.Tx
 	closed    bool
+	release   func() // unlocks the session once the connection is free again; nil when not locked
 }
 
 func (r *guardedRows) Close() {
@@ -31,6 +32,9 @@ func (r *guardedRows) Close() {
 		return
 	}
 	r.closed = true
+	if r.release != nil {
+		defer r.release()
+	}
 
 	r.Rows.Close()
 

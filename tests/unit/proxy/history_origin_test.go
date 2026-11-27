@@ -37,16 +37,15 @@ func TestHistoryRecordsOriginPerConnection(t *testing.T) {
 	defer extended.Close(context.Background())
 
 	before := server.PgRollback.History.Since("", 0, 0).LastSeq
-	// A named statement, as PDO sends them. It runs first: a second connection's first Prepare
-	// right after another connection's query gets "conn busy" (a separate, older bug).
+	if _, err := simple.Exec(ctx, `SELECT 'origin-simple'`).ReadAll(); err != nil {
+		t.Fatalf("simple: %v", err)
+	}
+	// A named statement, as PDO sends them.
 	if _, err := extended.Prepare(ctx, "origin_stmt", `SELECT $1::text`, nil); err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
 	if res := extended.ExecPrepared(ctx, "origin_stmt", [][]byte{[]byte("origin-extended")}, nil, nil).Read(); res.Err != nil {
 		t.Fatalf("extended: %v", res.Err)
-	}
-	if _, err := simple.Exec(ctx, `SELECT 'origin-simple'`).ReadAll(); err != nil {
-		t.Fatalf("simple: %v", err)
 	}
 
 	// The proxy finishes a record right after replying, so the client can read its result first.

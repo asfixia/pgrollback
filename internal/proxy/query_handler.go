@@ -619,6 +619,11 @@ func (p *proxyConnection) ExecuteSelectQuery(testID string, query string, sendRe
 	if err != nil {
 		return err
 	}
+	// Close (release the guard savepoint and the session) before ReadyForQuery: once the client
+	// has it, it or another connection of this sandbox may send the next query.
+	t0 := time.Now()
+	rows.Close()
+	dbElapsed += time.Since(t0)
 
 	log.Printf("[PROXY] Query executed")
 	if sendReadyForQuery {
