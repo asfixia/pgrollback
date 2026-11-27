@@ -1128,6 +1128,7 @@ const htmlTemplate = `<!DOCTYPE html>
     }
     if (settingsBtn && settingsModal) {
       settingsBtn.addEventListener('click', function() {
+        loadedConfig = null;
         settingsModal.classList.add('visible');
         pendingDurationColorStops = durationColorState.stops.map(function(s) { return { ms: s.ms, color: s.color }; });
         if (durColorPresetSelect) durColorPresetSelect.value = detectPreset(pendingDurationColorStops);
@@ -1136,6 +1137,7 @@ const htmlTemplate = `<!DOCTYPE html>
           if (data.error) { alert(data.error); return; }
           applyConfigMeta(data);
           var c = data.config || {};
+          loadedConfig = c;
           var p = c.postgres || {};
           var px = c.proxy || {};
           var l = c.logging || {};
@@ -1174,6 +1176,7 @@ const htmlTemplate = `<!DOCTYPE html>
     if (settingsModal) settingsModal.addEventListener('click', function(e) {
       if (e.target === settingsModal) closeSettingsModal();
     });
+    var loadedConfig = null;
     if (settingsForm) {
       settingsForm.addEventListener('submit', function(e) {
         e.preventDefault();
@@ -1204,7 +1207,16 @@ const htmlTemplate = `<!DOCTYPE html>
           query_timeout: document.getElementById('cfg_test_query_timeout').value,
           ping_timeout: document.getElementById('cfg_test_ping_timeout').value
         };
-        var payload = { config: { postgres: p, proxy: px, logging: l, test: t }, config_path: cfgPathVal };
+        if (!loadedConfig) { alert('Settings are still loading; try again.'); return; }
+        // Start from the loaded config so settings without a field here (e.g. history) are kept.
+        var base = loadedConfig;
+        var merged = Object.assign({}, base, {
+          postgres: Object.assign({}, base.postgres, p),
+          proxy: Object.assign({}, base.proxy, px),
+          logging: Object.assign({}, base.logging, l),
+          test: Object.assign({}, base.test, t)
+        });
+        var payload = { config: merged, config_path: cfgPathVal };
         fetch('__API_BASE__/config/save', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

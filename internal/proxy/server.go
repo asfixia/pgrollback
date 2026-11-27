@@ -64,10 +64,9 @@ func (s *Server) bindAndListenTCP(bindPort int) error {
 	if bindPort > 0 && isPortInUse(host, bindPort) {
 		return fmt.Errorf("port %s:%d is already in use. Cannot start server. Please stop any service using this port", host, bindPort)
 	}
-	listenAddr := fmt.Sprintf("%s:%d", host, bindPort)
-	listener, err := net.Listen("tcp", listenAddr)
+	listener, err := listenAll(host, bindPort)
 	if err != nil {
-		return fmt.Errorf("failed to listen on %s: %w", listenAddr, err)
+		return fmt.Errorf("failed to listen on %s:%d: %w", host, bindPort, err)
 	}
 	s.listener = listener
 	if bindPort == 0 {
@@ -452,7 +451,10 @@ func (s *Server) processConnectionStartupMessage(backend *pgproto3.Backend, clie
 	}
 
 	// Inicia proxy para encaminhar comandos entre cliente e PostgreSQL
-	s.startProxy(testID, clientConn, backend)
+	s.startProxy(testID, clientConn, backend, QueryOrigin{
+		Conn: nextConnNumber(), RemoteAddr: remoteAddr, AppName: params["application_name"],
+		User: params["user"], Database: params["database"],
+	})
 }
 
 func getConnectionStartupParameters(backend *pgproto3.Backend) (map[string]string, error) {

@@ -13,6 +13,7 @@ import (
 	"pgrollback/pkg/protocol"
 	"pgrollback/pkg/sql"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
@@ -20,8 +21,13 @@ import (
 // recoverSessionTxAfterDirectExec rolls back the aborted transaction and starts a new one
 // after a direct backend execution failed (e.g. pgConn.Exec or ExecPrepared), so the next
 // command does not see "current transaction is aborted" (SQLSTATE 25P02).
+// Restarting the transaction discards the whole sandbox, so it is only done when a savepoint
+// guard could not keep the transaction usable.
 func recoverSessionTxAfterDirectExec(session *TestSession) {
 	if session == nil || session.DB == nil {
+		return
+	}
+	if pgConn := session.DB.PgConn(); pgConn != nil && pgConn.TxStatus() != 'E' {
 		return
 	}
 	if err := session.DB.startNewTx(session.Context()); err != nil {
@@ -199,19 +205,17 @@ func (p *proxyConnection) ForwardCommandToDB(testID string, query string, sendRe
 	var tag pgconn.CommandTag
 
 	log.Printf("[PROXY] ForwardCommandToDB: Executando via transação: %s", query)
-	logged := session.DB.Gui.SetLastQuery(query)
+	logged := session.DB.Gui.LogQuery(query, p.origin)
 	p.server.PgRollback.PublishSessionUpdate(testID)
 	start := time.Now()
 	var dbElapsed time.Duration
 	// Finalize on every exit path (success or error) so a failed query is never left showing
 	// as Running in the GUI history. dbElapsed is set below, right around the actual PostgreSQL
 	// call, so the GUI can show proxy overhead (total - dbElapsed) separately from real DB time.
-	// Skipped when SetLastQuery didn't append an entry (internal noise, e.g. DEALLOCATE from a
-	// driver's cleanup) - otherwise this would finalize whatever real query is currently last in
-	// this shared session's history instead of the noise query, corrupting its duration.
-	if logged {
+	// Skipped when nothing was recorded (internal noise, e.g. DEALLOCATE from a driver's cleanup).
+	if logged != nil {
 		defer func() {
-			session.DB.Gui.UpdateLastQueryHistoryDuration(time.Since(start), dbElapsed)
+			session.DB.Gui.FinishQuery(logged, time.Since(start), dbElapsed)
 			p.server.PgRollback.PublishSessionUpdate(testID)
 		}()
 	}
@@ -392,7 +396,7 @@ func (p *proxyConnection) SafeForwardMultipleCommandsToDB(testID string, command
 
 	// Gui methods are self-contained, safe to call before LockRun.
 	fullQuery := strings.Join(commands, "; ")
-	logged := session.DB.Gui.SetLastQuery(fullQuery)
+	logged := session.DB.Gui.LogQuery(fullQuery, p.origin)
 	p.server.PgRollback.PublishSessionUpdate(testID)
 	if !strings.HasSuffix(fullQuery, ";") {
 		fullQuery += ";"
@@ -404,10 +408,10 @@ func (p *proxyConnection) SafeForwardMultipleCommandsToDB(testID string, command
 	var dbElapsed time.Duration
 	// Finalize the batch-level history entry on every exit path (success or error, sequential or
 	// batched) so a failed batch is never left showing as Running in the GUI history. Skipped when
-	// SetLastQuery didn't append an entry (see ForwardCommandToDB for why that matters).
-	if logged {
+	// nothing was recorded (internal noise).
+	if logged != nil {
 		defer func() {
-			session.DB.Gui.UpdateLastQueryHistoryDuration(time.Since(start), dbElapsed)
+			session.DB.Gui.FinishQuery(logged, time.Since(start), dbElapsed)
 			p.server.PgRollback.PublishSessionUpdate(testID)
 		}()
 	}
@@ -579,21 +583,27 @@ func (p *proxyConnection) ExecuteSelectQuery(testID string, query string, sendRe
 	}
 	start := time.Now()
 	var dbElapsed time.Duration
-	if session.DB != nil && query != "" && session.DB.Gui.SetLastQuery(query) {
+	var logged *historyRecord
+	if session.DB != nil && query != "" {
+		logged = session.DB.Gui.LogQuery(query, p.origin)
+	}
+	if logged != nil {
 		p.server.PgRollback.PublishSessionUpdate(testID)
 		// Finalize on every exit path (success or error) so a failed query is never left
 		// showing as Running in the GUI history. dbElapsed accumulates below, across the
 		// SafeQuery call, row streaming, and rows.Close() (which commits the guard savepoint) -
 		// everything that is an actual PostgreSQL round trip rather than proxy-side work.
-		// Skipped when SetLastQuery didn't append an entry (see ForwardCommandToDB for why).
+		// Skipped when nothing was recorded (internal noise).
 		defer func() {
-			session.DB.Gui.UpdateLastQueryHistoryDuration(time.Since(start), dbElapsed)
+			session.DB.Gui.FinishQuery(logged, time.Since(start), dbElapsed)
 			p.server.PgRollback.PublishSessionUpdate(testID)
 		}()
 	}
 
 	dbStart := time.Now()
-	rows, err := session.DB.SafeQuery(session.Context(), query, args...)
+	// The client reads these rows as text (a simple Query is always text, and the RowDescription
+	// sent here says so), while pgx would ask PostgreSQL for binary.
+	rows, err := session.DB.SafeQuery(session.Context(), query, append([]any{pgx.QueryResultFormats{pgx.TextFormatCode}}, args...)...)
 	dbElapsed += time.Since(dbStart)
 	if err != nil {
 		return err

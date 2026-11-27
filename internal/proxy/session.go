@@ -133,6 +133,9 @@ type PgRollback struct {
 	// Events broadcasts session/query lifecycle events to GUI subscribers (e.g. the SSE stream).
 	Events *gui.Hub
 
+	// History is the query log of every session; it outlives the sandboxes (history_log.go).
+	History *HistoryLog
+
 	lockInspector     *lockInspector
 	lockInspectorOnce sync.Once
 
@@ -256,6 +259,7 @@ func NewPgRollback(postgresHost string, postgresPort int, postgresDB, postgresUs
 		SessionTimeout:    sessionTimeout,
 		KeepaliveInterval: keepaliveInterval,
 		Events:            gui.NewHub(),
+		History:           newHistoryLogFromConfig(),
 	}
 	p.startLockStatusPoller()
 	return p
@@ -296,14 +300,7 @@ func (p *PgRollback) sessionInfoWithoutLockStatus(testID string) (gui.SessionInf
 	if session.DB != nil {
 		inTransaction = session.DB.HasOpenUserTransaction()
 		lastQuery = session.DB.Gui.GetLastQuery()
-		entries := session.DB.Gui.GetQueryHistory()
-		queryHistory = make([]gui.QueryHistoryItem, len(entries))
-		for i, e := range entries {
-			queryHistory[i] = gui.QueryHistoryItem{
-				Query: e.Query, At: e.At.Format(time.RFC3339), Duration: e.Duration,
-				DBDuration: e.DBDuration, ProxyDuration: e.ProxyDuration, Running: e.Running,
-			}
-		}
+		queryHistory = session.DB.Gui.historyItems()
 		if n := len(queryHistory); n > 0 {
 			running = queryHistory[n-1].Running
 		}
@@ -487,10 +484,11 @@ func (p *PgRollback) createNewSessionLocked(testID string) (*TestSession, error)
 
 	//#TODO (IA MANTER ISSO AQUI) Danilo Quero revisar pra usar o keep interval
 	db := newSessionDB(conn, tx, ctx)
+	db.Gui.bindHistory(testID, p.historyLog())
 	p.fillBackendStartupCacheIfNeeded(db.PgConn())
-	//if p.KeepaliveInterval > 0 {
-	//	db.startKeepalive(p.KeepaliveInterval)
-	//}
+	if p.KeepaliveInterval > 0 {
+		db.startKeepalive(p.KeepaliveInterval)
+	}
 
 	session := &TestSession{
 		DB:           db,

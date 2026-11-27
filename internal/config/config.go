@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"pgrollback/internal/testutil"
@@ -17,6 +18,7 @@ type Config struct {
 	Postgres PostgresConfig `yaml:"postgres" json:"postgres"`
 	Proxy    ProxyConfig    `yaml:"proxy" json:"proxy"`
 	Logging  LoggingConfig  `yaml:"logging" json:"logging"`
+	History  HistoryConfig  `yaml:"history" json:"history"`
 	Test     TestConfig     `yaml:"test" json:"test"`
 }
 
@@ -39,6 +41,18 @@ type ProxyConfig struct {
 type LoggingConfig struct {
 	Level string `yaml:"level" json:"level"`
 	File  string `yaml:"file" json:"file"`
+	// File and history.file roll over at MaxSizeMB, keeping MaxFiles old files (file.1 … file.N).
+	MaxSizeMB int `yaml:"max_size_mb" json:"max_size_mb"`
+	MaxFiles  int `yaml:"max_files" json:"max_files"`
+}
+
+// HistoryConfig is the query history behind /api/history and the GUI.
+type HistoryConfig struct {
+	RingSize int    `yaml:"ring_size" json:"ring_size"` // queries kept in memory across all sessions
+	File     string `yaml:"file" json:"file"`           // JSONL copy of every finished query ("" = none)
+	// SharedSessions are sandboxes used by people, not tests (e.g. the browser of the developer):
+	// the GUI shows them apart from test sessions. "default" (no application_name) is always one.
+	SharedSessions []string `yaml:"shared_sessions" json:"shared_sessions"`
 }
 
 // Duration é um tipo customizado para fazer parsing de time.Duration do YAML
@@ -121,8 +135,14 @@ func LoadConfigWithPath(configPath string) (*LoadConfigResult, error) {
 			KeepaliveInterval: Duration{Duration: 60 * time.Second},
 		},
 		Logging: LoggingConfig{
-			Level: "info",
-			File:  "",
+			Level:     "info",
+			File:      "",
+			MaxSizeMB: 50,
+			MaxFiles:  10,
+		},
+		History: HistoryConfig{
+			RingSize:       20000,
+			SharedSessions: []string{"default"},
 		},
 		Test: TestConfig{
 			Schema:         "public",
@@ -247,6 +267,8 @@ func loadFromEnv(config *Config) {
 		// Logging
 		{"PGROLLBACK_LOG_LEVEL", func(v string) { config.Logging.Level = v }, nil},
 		{"PGROLLBACK_LOG_FILE", func(v string) { config.Logging.File = v }, nil},
+		{"PGROLLBACK_HISTORY_FILE", func(v string) { config.History.File = v }, nil},
+		{"PGROLLBACK_SHARED_SESSIONS", func(v string) { config.History.SharedSessions = splitList(v) }, nil},
 	}
 
 	for _, mapping := range envMappings {
@@ -254,6 +276,17 @@ func loadFromEnv(config *Config) {
 			mapping.setter(value)
 		}
 	}
+}
+
+// splitList reads a comma-separated env value, ignoring blanks.
+func splitList(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func validateConfig(config *Config) error {

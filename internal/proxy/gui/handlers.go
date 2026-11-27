@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +86,39 @@ func handleAPISessions(provider SessionProvider) http.HandlerFunc {
 		list := provider.GetSessions()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(list)
+	}
+}
+
+const maxHistoryPage = 5000
+
+// handleAPIHistory serves GET /api/history?session=&since_seq=&limit=.
+func handleAPIHistory(provider SessionProvider) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		q := r.URL.Query()
+		var sinceSeq uint64
+		if v := q.Get("since_seq"); v != "" {
+			n, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				http.Error(w, "since_seq must be a non-negative integer", http.StatusBadRequest)
+				return
+			}
+			sinceSeq = n
+		}
+		limit := maxHistoryPage
+		if v := q.Get("limit"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n <= 0 {
+				http.Error(w, "limit must be a positive integer", http.StatusBadRequest)
+				return
+			}
+			limit = min(n, maxHistoryPage)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(provider.History(q.Get("session"), sinceSeq, limit))
 	}
 }
 

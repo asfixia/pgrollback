@@ -369,14 +369,9 @@ func (p *proxyConnection) handleMessageExecute(testID string, msg *pgproto3.Exec
 		p.sendExtendedQueryErr(fmt.Errorf("portal ou statement não encontrado para execução (portal=%q)", msg.Portal))
 		return
 	}
-	logged := false
+	var logged *historyRecord
 	if query != "" && session.DB != nil {
-		args := bindParamsToArgs(params, formatCodes)
-		connLabel := ""
-		if p.clientConn != nil {
-			connLabel = p.clientConn.RemoteAddr().String()
-		}
-		logged = session.DB.SetLastQueryWithParams(query, args, connLabel)
+		logged = session.DB.LogQueryWithParams(query, bindParamsToArgs(params, formatCodes), p.origin)
 		p.server.PgRollback.PublishSessionUpdate(testID)
 	}
 	if p.IsMultiStatement(stmtName) {
@@ -405,15 +400,21 @@ func (p *proxyConnection) handleMessageExecute(testID string, msg *pgproto3.Exec
 	resultFormats := p.PortalResultFormats(msg.Portal)
 	pgConn := session.DB.PgConn()
 	backendStmtName := p.backendStmtName(stmtName)
-	session.DB.LockRun()
+	db := session.DB
+	db.LockRun()
 	start := time.Now()
-	dbElapsed, err := p.executeViaExecPrepared(session.Context(), pgConn, backendStmtName, params, formatCodes, resultFormats)
+	var dbElapsed time.Duration
+	// Same guard as Parse: without it the error aborts the sandbox transaction itself.
+	err := db.runWithSavepointGuardLocked(session.Context(), "pgrollback_execute_guard", func() error {
+		var execErr error
+		dbElapsed, execErr = p.executeViaExecPrepared(session.Context(), pgConn, backendStmtName, params, formatCodes, resultFormats)
+		return execErr
+	})
 	elapsed := time.Since(start)
-	session.DB.UnlockRun()
-	// Skipped when SetLastQueryWithParams didn't append an entry (see ForwardCommandToDB for why
-	// that matters - this shared session's history can have other connections' entries as "last").
-	if logged {
-		session.DB.Gui.UpdateLastQueryHistoryDuration(elapsed, dbElapsed)
+	db.UnlockRun()
+	// nil when the query was internal noise and nothing was recorded.
+	if logged != nil {
+		session.DB.Gui.FinishQuery(logged, elapsed, dbElapsed)
 		p.server.PgRollback.PublishSessionUpdate(testID)
 	}
 	if err != nil {

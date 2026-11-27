@@ -29,8 +29,12 @@ var ErrOnlyOneTransactionAtATime = errors.New("only one transaction could start 
 // so callers never need to worry about which lock to hold.
 // Safe to call while the parent realSessionDB.mu is held (lock ordering: mu → Gui.mu).
 type guiState struct {
-	mu           sync.RWMutex
-	queryHistory []QueryHistoryEntry
+	mu sync.RWMutex
+	// queryHistory indexes this session's latest records of history (the global log); testID and
+	// history are bound when the session is created (bindHistory).
+	queryHistory []*historyRecord
+	testID       string
+	history      *HistoryLog
 	running      int
 	// lockStatus is the most recently known result of a live pg_locks/pg_stat_activity lookup,
 	// written by the background poller (lock_status_poller.go) or an on-demand GetSessions() call.
@@ -250,16 +254,6 @@ func (d *realSessionDB) releaseOpenTransactionLocked(connID ConnectionID) {
 		d.connectionWithOpenTx = 0
 		d.inUserTx.Store(false)
 	}
-}
-
-// GetLastQuery returns the last executed query for this session (for GUI/status).
-func (g *guiState) GetLastQuery() string {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-	if len(g.queryHistory) == 0 {
-		return ""
-	}
-	return g.queryHistory[len(g.queryHistory)-1].Query
 }
 
 // Ensure realSessionDB implements pgxQueryer (used by tx_guard).
@@ -597,9 +591,11 @@ func (d *realSessionDB) startNewTx(ctx context.Context) error {
 // stopKeepaliveUnlocked clears the keepalive callback under a brief lock, then invokes it
 // without holding d.mu. The keepalive goroutine acquires mu for Ping; waiting for it to exit
 // while holding mu would deadlock with that goroutine.
-func (d *realSessionDB) stopKeepaliveLocked() {
+func (d *realSessionDB) stopKeepaliveUnlocked() {
+	d.mu.Lock()
 	stopFn := d.stopKeepalive
 	d.stopKeepalive = nil
+	d.mu.Unlock()
 	if stopFn != nil {
 		stopFn()
 	}
@@ -607,9 +603,9 @@ func (d *realSessionDB) stopKeepaliveLocked() {
 
 // close rolls back the current transaction (if any), stops keepalive, and closes the connection.
 func (d *realSessionDB) close(ctx context.Context) error {
+	d.stopKeepaliveUnlocked()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.stopKeepaliveLocked()
 
 	d.Gui.ClearQueryHistory()
 
@@ -632,7 +628,7 @@ func (d *realSessionDB) startKeepalive(interval time.Duration) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	ticker := time.NewTicker(interval * 10000) //Danilo só pra n chamar isso mais
+	ticker := time.NewTicker(interval)
 	go func() {
 		defer close(done)
 		defer ticker.Stop()

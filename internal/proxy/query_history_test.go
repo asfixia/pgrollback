@@ -81,20 +81,20 @@ func TestIsInternalNoiseQuery_RegularQueries(t *testing.T) {
 	}
 }
 
-// --- SetLastQuery ---
+// --- LogQuery ---
 
-func TestSetLastQuery_Basic(t *testing.T) {
+func TestLogQuery_Basic(t *testing.T) {
 	db := newTestSessionDB()
-	db.Gui.SetLastQuery("SELECT 1")
+	db.Gui.LogQuery("SELECT 1", QueryOrigin{})
 	if got := db.Gui.GetLastQuery(); got != "SELECT 1" {
 		t.Errorf("GetLastQuery() = %q, want %q", got, "SELECT 1")
 	}
 }
 
-func TestSetLastQuery_SkipsNoise(t *testing.T) {
+func TestLogQuery_SkipsNoise(t *testing.T) {
 	db := newTestSessionDB()
-	db.Gui.SetLastQuery("SELECT 1")
-	db.Gui.SetLastQuery("DEALLOCATE pdo_stmt_00000001")
+	db.Gui.LogQuery("SELECT 1", QueryOrigin{})
+	db.Gui.LogQuery("DEALLOCATE pdo_stmt_00000001", QueryOrigin{})
 	if got := db.Gui.GetLastQuery(); got != "SELECT 1" {
 		t.Errorf("after noise, GetLastQuery() = %q, want %q", got, "SELECT 1")
 	}
@@ -104,105 +104,95 @@ func TestSetLastQuery_SkipsNoise(t *testing.T) {
 	}
 }
 
-func TestSetLastQuery_SkipsEmpty(t *testing.T) {
+func TestLogQuery_SkipsEmpty(t *testing.T) {
 	db := newTestSessionDB()
-	db.Gui.SetLastQuery("SELECT 1")
-	db.Gui.SetLastQuery("")
+	db.Gui.LogQuery("SELECT 1", QueryOrigin{})
+	db.Gui.LogQuery("", QueryOrigin{})
 	if got := db.Gui.GetLastQuery(); got != "SELECT 1" {
 		t.Errorf("after empty, GetLastQuery() = %q, want %q", got, "SELECT 1")
 	}
 }
 
-// TestSetLastQuery_ReturnValueGatesFinalization is the regression test for a bug where a query's
-// logged duration could be silently replaced by an unrelated query's timing: SetLastQuery returns
-// false for noise (e.g. DEALLOCATE) without appending an entry, but call sites used to defer
-// UpdateLastQueryHistoryDuration unconditionally, which finalizes whatever is currently the last
-// history entry. In a session shared by multiple connections, a fast DEALLOCATE from one
-// connection could finalize a slow, still-running query's entry from another connection with the
-// DEALLOCATE's own (tiny) timing - e.g. "SELECT pg_sleep(10)" showing ~2ms instead of ~10s. Call
-// sites must call UpdateLastQueryHistoryDuration only when SetLastQuery (or SetLastQueryWithParams)
-// returned true; this test verifies that guarded pattern actually protects the entry.
-func TestSetLastQuery_ReturnValueGatesFinalization(t *testing.T) {
+// TestFinishQuery_FinishesItsOwnRecord is the regression test for a query receiving another
+// query's duration: finalization used to update "the last entry" of the session, so in a sandbox
+// shared by several connections a fast query finishing while a slow one was still running wrote
+// its timing on the slow query's entry. Each record is now finished by itself.
+func TestFinishQuery_FinishesItsOwnRecord(t *testing.T) {
 	db := newTestSessionDB()
 
-	logged := db.Gui.SetLastQuery("SELECT pg_sleep(10)")
-	if !logged {
-		t.Fatal("SetLastQuery(real query) = false, want true")
+	slow := db.Gui.LogQuery("SELECT pg_sleep(10)", QueryOrigin{Conn: 1})
+	fast := db.Gui.LogQuery("SELECT 1", QueryOrigin{Conn: 2})
+	if noise := db.Gui.LogQuery("DEALLOCATE pdo_stmt_00000001", QueryOrigin{Conn: 2}); noise != nil {
+		t.Fatal("LogQuery(DEALLOCATE) recorded noise, want nil")
 	}
-
-	// A second, unrelated connection on the same shared session sends a routine DEALLOCATE while
-	// the slow query above is still in flight. Per contract, callers must not finalize when this
-	// returns false.
-	noiseLogged := db.Gui.SetLastQuery("DEALLOCATE pdo_stmt_00000001")
-	if noiseLogged {
-		t.Fatal("SetLastQuery(DEALLOCATE) = true, want false (noise)")
-	}
-	// Correct call-site behavior: skip finalization entirely since noiseLogged is false.
+	db.Gui.FinishQuery(fast, 2*time.Millisecond, time.Millisecond)
 
 	hist := db.Gui.GetQueryHistory()
-	if len(hist) != 1 {
-		t.Fatalf("history len = %d, want 1 (DEALLOCATE must not append its own entry)", len(hist))
+	if len(hist) != 2 {
+		t.Fatalf("history len = %d, want 2 (DEALLOCATE must not append its own entry)", len(hist))
 	}
-	if !hist[0].Running {
-		t.Error("Running = false after unrelated DEALLOCATE was skipped, want true (pg_sleep still in flight)")
+	if !hist[0].Running || hist[0].Duration != "" {
+		t.Errorf("slow query: Running=%v Duration=%q, want still running with no duration", hist[0].Running, hist[0].Duration)
 	}
-	if hist[0].Duration != "" {
-		t.Errorf("Duration = %q after unrelated DEALLOCATE was skipped, want empty (must not be stomped)", hist[0].Duration)
+	if hist[1].Running || hist[1].Duration != "2ms" {
+		t.Errorf("fast query: Running=%v Duration=%q, want finished in 2ms", hist[1].Running, hist[1].Duration)
 	}
 
-	// The real query now completes; only its own finalize call should ever touch its entry.
-	db.Gui.UpdateLastQueryHistoryDuration(10*time.Second, 10*time.Second)
+	db.Gui.FinishQuery(slow, 10*time.Second, 10*time.Second)
 	hist = db.Gui.GetQueryHistory()
-	if hist[0].Duration != "10s" {
-		t.Errorf("Duration = %q, want %q (the real pg_sleep completion, not the DEALLOCATE's)", hist[0].Duration, "10s")
+	if hist[0].Duration != "10s" || hist[1].Duration != "2ms" {
+		t.Errorf("durations = %q, %q; want 10s, 2ms", hist[0].Duration, hist[1].Duration)
+	}
+	if hist[0].Origin.Conn != 1 || hist[1].Origin.Conn != 2 {
+		t.Errorf("origins = %d, %d; want 1, 2", hist[0].Origin.Conn, hist[1].Origin.Conn)
 	}
 }
 
 // --- Running state ---
 
-// TestSetLastQuery_MarksRunning verifies a query is logged as Running the moment it starts,
+// TestLogQuery_MarksRunning verifies a query is logged as Running the moment it starts,
 // before any result is known, so the GUI can show it as in-flight (and detect a stale/stuck one).
-func TestSetLastQuery_MarksRunning(t *testing.T) {
+func TestLogQuery_MarksRunning(t *testing.T) {
 	db := newTestSessionDB()
-	db.Gui.SetLastQuery("SELECT pg_sleep(10)")
+	db.Gui.LogQuery("SELECT pg_sleep(10)", QueryOrigin{})
 	hist := db.Gui.GetQueryHistory()
 	if len(hist) != 1 {
 		t.Fatalf("history len = %d, want 1", len(hist))
 	}
 	if !hist[0].Running {
-		t.Error("Running = false right after SetLastQuery, want true")
+		t.Error("Running = false right after LogQuery, want true")
 	}
 	if hist[0].Duration != "" {
-		t.Errorf("Duration = %q right after SetLastQuery, want empty", hist[0].Duration)
+		t.Errorf("Duration = %q right after LogQuery, want empty", hist[0].Duration)
 	}
 }
 
-// TestUpdateLastQueryHistoryDuration_ClearsRunning verifies the state flips to "finished" on
+// TestFinishQuery_ClearsRunning verifies the state flips to "finished" on
 // completion. Callers use defer for this call so it also fires on an error return, which is the
 // regression case: a failed query must not stay stuck showing as Running forever.
-func TestUpdateLastQueryHistoryDuration_ClearsRunning(t *testing.T) {
+func TestFinishQuery_ClearsRunning(t *testing.T) {
 	db := newTestSessionDB()
-	db.Gui.SetLastQuery("SELECT 1")
-	db.Gui.UpdateLastQueryHistoryDuration(5*time.Millisecond, 0)
+	rec := db.Gui.LogQuery("SELECT 1", QueryOrigin{})
+	db.Gui.FinishQuery(rec, 5*time.Millisecond, 0)
 	hist := db.Gui.GetQueryHistory()
 	if len(hist) != 1 {
 		t.Fatalf("history len = %d, want 1", len(hist))
 	}
 	if hist[0].Running {
-		t.Error("Running = true after UpdateLastQueryHistoryDuration, want false")
+		t.Error("Running = true after FinishQuery, want false")
 	}
 	if hist[0].Duration != "5ms" {
 		t.Errorf("Duration = %q, want %q", hist[0].Duration, "5ms")
 	}
 }
 
-// TestUpdateLastQueryHistoryDuration_SplitsDBAndProxyTime is the regression test for the
+// TestFinishQuery_SplitsDBAndProxyTime is the regression test for the
 // DB-vs-proxy-overhead breakdown shown in the GUI: DBDuration is exactly what was passed in, and
 // ProxyDuration is the remainder (total - DB), so the two together always sum back to Duration.
-func TestUpdateLastQueryHistoryDuration_SplitsDBAndProxyTime(t *testing.T) {
+func TestFinishQuery_SplitsDBAndProxyTime(t *testing.T) {
 	db := newTestSessionDB()
-	db.Gui.SetLastQuery("SELECT 1")
-	db.Gui.UpdateLastQueryHistoryDuration(10*time.Millisecond, 7*time.Millisecond)
+	rec := db.Gui.LogQuery("SELECT 1", QueryOrigin{})
+	db.Gui.FinishQuery(rec, 10*time.Millisecond, 7*time.Millisecond)
 	hist := db.Gui.GetQueryHistory()
 	if len(hist) != 1 {
 		t.Fatalf("history len = %d, want 1", len(hist))
@@ -218,14 +208,14 @@ func TestUpdateLastQueryHistoryDuration_SplitsDBAndProxyTime(t *testing.T) {
 	}
 }
 
-// TestUpdateLastQueryHistoryDuration_UntrackedDBTimeLeavesFieldsEmpty verifies the dbElapsed<=0
+// TestFinishQuery_UntrackedDBTimeLeavesFieldsEmpty verifies the dbElapsed<=0
 // sentinel (used by call sites that cannot cleanly attribute DB time, e.g. a composite
 // multi-statement batch delegated to per-command sub-entries) reports "not tracked" rather than a
 // misleading 0ms DB / 100% proxy-overhead split.
-func TestUpdateLastQueryHistoryDuration_UntrackedDBTimeLeavesFieldsEmpty(t *testing.T) {
+func TestFinishQuery_UntrackedDBTimeLeavesFieldsEmpty(t *testing.T) {
 	db := newTestSessionDB()
-	db.Gui.SetLastQuery("SELECT 1")
-	db.Gui.UpdateLastQueryHistoryDuration(10*time.Millisecond, 0)
+	rec := db.Gui.LogQuery("SELECT 1", QueryOrigin{})
+	db.Gui.FinishQuery(rec, 10*time.Millisecond, 0)
 	hist := db.Gui.GetQueryHistory()
 	if hist[0].DBDuration != "" {
 		t.Errorf("DBDuration = %q, want empty (untracked)", hist[0].DBDuration)
@@ -241,7 +231,7 @@ func TestQueryHistory_ExecutionOrder(t *testing.T) {
 	db := newTestSessionDB()
 	queries := []string{"SELECT 1", "SELECT 2", "SELECT 3", "SELECT 4", "SELECT 5"}
 	for _, q := range queries {
-		db.Gui.SetLastQuery(q)
+		db.Gui.LogQuery(q, QueryOrigin{})
 		time.Sleep(time.Millisecond) // ensure timestamps differ
 	}
 	hist := db.Gui.GetQueryHistory()
@@ -264,7 +254,7 @@ func TestQueryHistory_ExecutionOrder(t *testing.T) {
 func TestQueryHistory_HasTimestamp(t *testing.T) {
 	db := newTestSessionDB()
 	before := time.Now()
-	db.Gui.SetLastQuery("SELECT 1")
+	db.Gui.LogQuery("SELECT 1", QueryOrigin{})
 	after := time.Now()
 	hist := db.Gui.GetQueryHistory()
 	if len(hist) != 1 {
@@ -280,7 +270,7 @@ func TestQueryHistory_HasTimestamp(t *testing.T) {
 func TestQueryHistory_MaxLimit(t *testing.T) {
 	db := newTestSessionDB()
 	for i := 0; i < maxQueryHistory+20; i++ {
-		db.Gui.SetLastQuery("SELECT " + time.Now().String())
+		db.Gui.LogQuery("SELECT " + time.Now().String(), QueryOrigin{})
 	}
 	hist := db.Gui.GetQueryHistory()
 	if len(hist) != maxQueryHistory {
@@ -291,9 +281,9 @@ func TestQueryHistory_MaxLimit(t *testing.T) {
 func TestQueryHistory_MaxPreservesNewest(t *testing.T) {
 	db := newTestSessionDB()
 	for i := 0; i < maxQueryHistory+5; i++ {
-		db.Gui.SetLastQuery("Q" + time.Now().String())
+		db.Gui.LogQuery("Q" + time.Now().String(), QueryOrigin{})
 	}
-	db.Gui.SetLastQuery("LAST_QUERY")
+	db.Gui.LogQuery("LAST_QUERY", QueryOrigin{})
 	hist := db.Gui.GetQueryHistory()
 	last := hist[len(hist)-1]
 	if last.Query != "LAST_QUERY" {
@@ -305,8 +295,8 @@ func TestQueryHistory_MaxPreservesNewest(t *testing.T) {
 
 func TestClearQueryHistory(t *testing.T) {
 	db := newTestSessionDB()
-	db.Gui.SetLastQuery("SELECT 1")
-	db.Gui.SetLastQuery("SELECT 2")
+	db.Gui.LogQuery("SELECT 1", QueryOrigin{})
+	db.Gui.LogQuery("SELECT 2", QueryOrigin{})
 	db.Gui.ClearQueryHistory()
 	if got := db.Gui.GetLastQuery(); got != "" {
 		t.Errorf("after clear, GetLastQuery() = %q, want empty", got)
@@ -319,7 +309,7 @@ func TestClearQueryHistory(t *testing.T) {
 
 func TestClearLastQuery(t *testing.T) {
 	db := newTestSessionDB()
-	db.Gui.SetLastQuery("SELECT 1")
+	db.Gui.LogQuery("SELECT 1", QueryOrigin{})
 	db.Gui.ClearLastQuery()
 	if got := db.Gui.GetLastQuery(); got != "" {
 		t.Errorf("after ClearLastQuery, got = %q, want empty", got)
@@ -334,7 +324,7 @@ func TestClearLastQuery(t *testing.T) {
 
 func TestQueryHistory_ReturnsCopy(t *testing.T) {
 	db := newTestSessionDB()
-	db.Gui.SetLastQuery("SELECT 1")
+	db.Gui.LogQuery("SELECT 1", QueryOrigin{})
 	hist1 := db.Gui.GetQueryHistory()
 	hist1[0].Query = "MODIFIED"
 	hist2 := db.Gui.GetQueryHistory()
@@ -381,11 +371,11 @@ func TestSubstituteParams_NoArgs(t *testing.T) {
 	}
 }
 
-// --- SetLastQueryWithParams ---
+// --- LogQueryWithParams ---
 
-func TestSetLastQueryWithParams_Substitutes(t *testing.T) {
+func TestLogQueryWithParams_Substitutes(t *testing.T) {
 	db := newTestSessionDB()
-	db.SetLastQueryWithParams("UPDATE foo SET bar = $1 WHERE id = $2", []any{"value", int32(123)}, "")
+	db.LogQueryWithParams("UPDATE foo SET bar = $1 WHERE id = $2", []any{"value", int32(123)}, QueryOrigin{})
 	got := db.Gui.GetLastQuery()
 	want := "UPDATE foo SET bar = 'value' WHERE id = 123"
 	if got != want {
@@ -393,26 +383,26 @@ func TestSetLastQueryWithParams_Substitutes(t *testing.T) {
 	}
 }
 
-func TestSetLastQueryWithParams_NoArgs(t *testing.T) {
+func TestLogQueryWithParams_NoArgs(t *testing.T) {
 	db := newTestSessionDB()
-	db.SetLastQueryWithParams("SELECT 1", nil, "")
+	db.LogQueryWithParams("SELECT 1", nil, QueryOrigin{})
 	if got := db.Gui.GetLastQuery(); got != "SELECT 1" {
 		t.Errorf("got %q, want %q", got, "SELECT 1")
 	}
 }
 
-func TestSetLastQueryWithParams_EmptyArgs(t *testing.T) {
+func TestLogQueryWithParams_EmptyArgs(t *testing.T) {
 	db := newTestSessionDB()
-	db.SetLastQueryWithParams("SELECT 1", []any{}, "")
+	db.LogQueryWithParams("SELECT 1", []any{}, QueryOrigin{})
 	if got := db.Gui.GetLastQuery(); got != "SELECT 1" {
 		t.Errorf("got %q, want %q", got, "SELECT 1")
 	}
 }
 
-func TestSetLastQueryWithParams_SkipsNoise(t *testing.T) {
+func TestLogQueryWithParams_SkipsNoise(t *testing.T) {
 	db := newTestSessionDB()
-	db.Gui.SetLastQuery("SELECT 1")
-	db.SetLastQueryWithParams("DEALLOCATE pdo_stmt_00000001", []any{"ignored"}, "")
+	db.Gui.LogQuery("SELECT 1", QueryOrigin{})
+	db.LogQueryWithParams("DEALLOCATE pdo_stmt_00000001", []any{"ignored"}, QueryOrigin{})
 	if got := db.Gui.GetLastQuery(); got != "SELECT 1" {
 		t.Errorf("noise should be skipped, got %q", got)
 	}

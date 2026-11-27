@@ -48,6 +48,7 @@ func printRLog(format string, v interface{}) {
 // statements prepared on this connection, and on disconnect we deallocate all of this connection's
 // statements so the shared backend stays clean.
 type proxyConnection struct {
+	origin                   QueryOrigin // recorded with every query this connection runs
 	clientConn               net.Conn
 	backend                  *pgproto3.Backend
 	server                   *Server
@@ -72,8 +73,9 @@ type proxyConnection struct {
 
 // startProxy inicia o proxy usando a sessão existente
 // A sessão já tem conexão PostgreSQL autenticada e transação ativa
-func (server *Server) startProxy(testID string, clientConn net.Conn, backend *pgproto3.Backend) {
+func (server *Server) startProxy(testID string, clientConn net.Conn, backend *pgproto3.Backend, origin QueryOrigin) {
 	proxy := &proxyConnection{
+		origin:                   origin,
 		clientConn:               clientConn,
 		backend:                  backend,
 		server:                   server,

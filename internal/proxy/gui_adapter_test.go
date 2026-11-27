@@ -85,14 +85,14 @@ func TestSessionProviderAdapter_GetSessions_QueryHistoryIncreasesWithEachRecorde
 	if sess == nil || sess.DB == nil {
 		t.Fatal("expected session with DB")
 	}
-	sess.DB.Gui.SetLastQuery("SELECT 1")
+	sess.DB.Gui.LogQuery("SELECT 1", QueryOrigin{})
 
 	list := a.GetSessions()
 	if len(list) != 1 {
 		t.Fatalf("len = %d, want 1", len(list))
 	}
 	if len(list[0].QueryHistory) != 1 {
-		t.Fatalf("after one SetLastQuery, QueryHistory len = %d, want 1", len(list[0].QueryHistory))
+		t.Fatalf("after one LogQuery, QueryHistory len = %d, want 1", len(list[0].QueryHistory))
 	}
 	if list[0].QueryHistory[0].Query != "SELECT 1" {
 		t.Errorf("QueryHistory[0].Query = %q, want %q", list[0].QueryHistory[0].Query, "SELECT 1")
@@ -101,7 +101,7 @@ func TestSessionProviderAdapter_GetSessions_QueryHistoryIncreasesWithEachRecorde
 		t.Errorf("LastQuery = %q, want %q", list[0].LastQuery, "SELECT 1")
 	}
 
-	sess.DB.Gui.SetLastQuery("SELECT 2")
+	sess.DB.Gui.LogQuery("SELECT 2", QueryOrigin{})
 	list = a.GetSessions()
 	if len(list[0].QueryHistory) != 2 {
 		t.Fatalf("after second query, QueryHistory len = %d, want 2", len(list[0].QueryHistory))
@@ -117,8 +117,8 @@ func TestSessionProviderAdapter_ClearHistory_ClearsQueryHistoryInGetSessions(t *
 	a := newAdapterWithRollback(p)
 
 	sess := p.GetSession(id)
-	sess.DB.Gui.SetLastQuery("SELECT a")
-	sess.DB.Gui.SetLastQuery("SELECT b")
+	sess.DB.Gui.LogQuery("SELECT a", QueryOrigin{})
+	sess.DB.Gui.LogQuery("SELECT b", QueryOrigin{})
 
 	if err := a.ClearHistory(id); err != nil {
 		t.Fatalf("ClearHistory: %v", err)
@@ -145,7 +145,7 @@ func TestSessionProviderAdapter_GetSessions_RunningReflectsInFlightQuery(t *test
 	sess := registerTestSessionForGUI(t, p, id)
 	a := newAdapterWithRollback(p)
 
-	sess.DB.Gui.SetLastQuery("SELECT pg_sleep(10)")
+	rec := sess.DB.Gui.LogQuery("SELECT pg_sleep(10)", QueryOrigin{})
 	list := a.GetSessions()
 	if len(list) != 1 {
 		t.Fatalf("len = %d, want 1", len(list))
@@ -157,7 +157,7 @@ func TestSessionProviderAdapter_GetSessions_RunningReflectsInFlightQuery(t *test
 		t.Errorf("QueryHistory[0].Running = %v, want true", list[0].QueryHistory)
 	}
 
-	sess.DB.Gui.UpdateLastQueryHistoryDuration(5*time.Millisecond, 0)
+	sess.DB.Gui.FinishQuery(rec, 5*time.Millisecond, 0)
 	list = a.GetSessions()
 	if list[0].Running {
 		t.Error("SessionInfo.Running = true after query finished, want false")
@@ -175,7 +175,7 @@ func TestSessionProviderAdapter_DestroySession_SessionNoLongerAppearsInGetSessio
 	registerTestSessionForGUI(t, p, id)
 	a := newAdapterWithRollback(p)
 
-	p.GetSession(id).DB.Gui.SetLastQuery("SELECT stay-until-disconnect")
+	p.GetSession(id).DB.Gui.LogQuery("SELECT stay-until-disconnect", QueryOrigin{})
 
 	if len(a.GetSessions()) != 1 {
 		t.Fatal("expected one session before destroy")

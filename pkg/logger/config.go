@@ -19,11 +19,14 @@ func InitFromConfig(cfg *config.Config) error {
 	}
 
 	if cfg != nil && cfg.Logging.File != "" {
-		file, err := os.OpenFile(cfg.Logging.File, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
+		file, err := NewRotatingFile(cfg.Logging.File, int64(cfg.Logging.MaxSizeMB)*1024*1024, cfg.Logging.MaxFiles)
 		if err != nil {
 			return err
 		}
 		output = file
+		// Most of the proxy logs through the standard log package; without this only logger.* calls
+		// would reach the file and rotation.
+		log.SetOutput(file)
 	}
 
 	logger := NewLogger(level, "", log.LstdFlags)

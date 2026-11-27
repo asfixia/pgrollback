@@ -117,6 +117,19 @@ To compile locally (Go, and on Windows MinGW for CGO), see [Build](#build). Then
 
 **Windows (tray build):** `build.bat` produces a GUI-subsystem binary (tray icon, no console). For console logs, use `go run ./cmd/pgrollback` or build without `-H windowsgui`. Right‑click the tray icon → **Open GUI** / **Quit**.
 
+### Debugging vs. everyday use
+
+Both ways run the same code, with the same speed fix below. They cannot run at the same time: both listen on `listen_port`.
+
+| Purpose | How | Notes |
+|---|---|---|
+| Find a bug: breakpoints, step through | VS Code → Run and Debug → **Debug PGRB PGDEV** (or **PGSITES**) → F5 | Delve builds without optimizations (`-N -l`), so each query costs a little more CPU. |
+| Serve the local site (dev / homolog) and tests | `bin\pgrollback.exe` (`run.bat`), or the same VS Code config with **Run Without Debugging** (Ctrl+F5) | Optimized build, no debugger attached. |
+
+Stop the running instance before starting the other one: Quit from the tray, stop the debug session, or end the `pgrollback.exe` / `__debug_bin*` process.
+
+Restarting the proxy rolls back every open sandbox, including a shared one like the local site's. Nothing is ever committed either way.
+
 ---
 
 ## Connect from tests
@@ -230,13 +243,14 @@ More detail (debugging, Cursor launch configs): **[TESTING.md](TESTING.md)**.
 
 ## Configuration
 
-Default config path: **`config/pgrollback.yaml`** (or first CLI argument, or `pgrollback_CONFIG` env).
+Config file: the first CLI argument, else **`pgrollback.yaml`** next to the executable. Environment variables override the file (`loadFromEnv` in `internal/config/config.go`). `PGROLLBACK_CONFIG` is read only by the tests (`internal/testutil.ConfigPath`).
 
 Main blocks:
 
 - **`postgres`** — Real server: `host`, `port`, `database`, `user`, `password`, `session_timeout`, …
-- **`proxy`** — Listen address: `listen_host`, `listen_port`, timeouts, keepalive.
-- **`logging`** — `level`, optional `file`.
+- **`proxy`** — Listen address: `listen_host`, `listen_port`, timeouts, keepalive. A host name is bound on **every** address it resolves to, like PostgreSQL's `listen_addresses`: `localhost` listens on both `127.0.0.1` and `::1`. Go's `net.Listen("tcp", "localhost:5433")` binds only the first address (IPv4). On Windows, clients such as libpq and PHP PDO try `::1` first, and a refused connection there takes about 2 s before they fall back to IPv4. That cost was paid on every connection: about 2 s per PHP request. Binding both addresses removes it (`internal/proxy/listen_all.go`). If an extra address cannot be bound (IPv6 disabled), it is skipped and logged.
+- **`logging`** — `level`, optional `file` (env `PGROLLBACK_LOG_FILE`). The file and `history.file` roll over at `max_size_mb` (default 50), keeping `max_files` old copies (default 10).
+- **`history`** — Query history behind the GUI and `GET /api/history`: `ring_size` queries of all sessions kept in memory (default 20000), even after their sandbox is destroyed; optional `file` (env `PGROLLBACK_HISTORY_FILE`) gets one JSON line per finished query; `shared_sessions` (env `PGROLLBACK_SHARED_SESSIONS`, comma-separated) names the sandboxes used by people rather than tests (`default` is always one).
 - **`test`** — Defaults used by tests/tools: `schema`, timeouts, etc.
 
 Clients connect to **`proxy.listen_*`**; the proxy connects upstream using **`postgres.*`**.
@@ -316,6 +330,10 @@ $pdo->exec("SET application_name='pgrollback_test1'");
 The proxy can serve a small web UI (same listen port) to inspect queries:
 
 ![GUI for pgrollback logs](doc/log_sql_commands.png)
+
+Every query carries a global `seq` and its origin: `conn` (client connection number), `remote_addr`, `app_name` (the `application_name` the client sent; empty means it was routed to `default`), `user`, `database`. pgrollback never sees HTTP headers, so this is how a query that landed in a shared sandbox is traced back to its client.
+
+`GET /api/history?session=<test_id>&since_seq=<n>&limit=<n>` returns the queries after `since_seq`, oldest first (`session` omitted = all). `truncated: true` means entries after `since_seq` were already dropped from the ring, so a page without a given query does not prove it never ran.
 
 ---
 

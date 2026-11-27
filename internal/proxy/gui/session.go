@@ -12,6 +12,30 @@ type QueryHistoryItem struct {
 	DBDuration    string `json:"db_duration,omitempty"`
 	ProxyDuration string `json:"proxy_duration,omitempty"`
 	Running       bool   `json:"running"` // true from the moment the query is logged until it finishes (success or error)
+	// Seq orders every query of every session; the origin fields describe the client connection.
+	Seq        uint64 `json:"seq"`
+	Conn       uint64 `json:"conn"`
+	RemoteAddr string `json:"remote_addr,omitempty"`
+	AppName    string `json:"app_name"` // application_name as sent by the client; "" means none (routed to "default")
+	User       string `json:"user,omitempty"`
+	Database   string `json:"database,omitempty"`
+}
+
+// HistoryEntry is one query of the global history, with the session it ran in.
+type HistoryEntry struct {
+	TestID string `json:"test_id"`
+	QueryHistoryItem
+}
+
+// HistoryPage answers GET /api/history. Truncated: entries after since_seq were already dropped,
+// so an empty or clean page does not prove nothing happened.
+type HistoryPage struct {
+	Entries        []HistoryEntry `json:"entries"`
+	OldestSeq      uint64         `json:"oldest_seq"`
+	LastSeq        uint64         `json:"last_seq"`
+	Truncated      bool           `json:"truncated"`
+	More           bool           `json:"more"` // limit reached; ask again with since_seq = last entry's seq
+	SharedSessions []string       `json:"shared_sessions"`
 }
 
 // LockStatus describes whether a session backend is waiting on a PostgreSQL lock and who blocks it.
@@ -50,4 +74,6 @@ type SessionProvider interface {
 	// Subscribe registers for session/query lifecycle events (for the SSE stream). Call the
 	// returned unsubscribe func exactly once when the subscriber goes away.
 	Subscribe() (<-chan Event, func())
+	// History returns the global query history after sinceSeq (testID "" = every session).
+	History(testID string, sinceSeq uint64, limit int) HistoryPage
 }

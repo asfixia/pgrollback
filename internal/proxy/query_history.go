@@ -4,26 +4,30 @@ import (
 	"strings"
 	"time"
 
+	"pgrollback/internal/proxy/gui"
 	sqlpkg "pgrollback/pkg/sql"
 )
 
+// maxQueryHistory caps each session's view; the global HistoryLog keeps more, across sessions.
 const maxQueryHistory = 100
 
-// QueryHistoryEntry is one item in the session's query history (for GUI and internal storage).
+// QueryHistoryEntry is a copy of one query of the session's history.
 type QueryHistoryEntry struct {
-	Query    string
-	At       time.Time
-	Duration string // total wall-clock time the proxy spent on this query, e.g. "12.345ms"; set when query completes
+	Seq    uint64
+	Origin QueryOrigin
+	Query  string
+	At     time.Time
+	// Duration is the total wall-clock time the proxy spent on this query, e.g. "12.345ms"; set
+	// when the query completes.
+	Duration string
 	// DBDuration is the portion of Duration spent in the actual round trip(s) to the real
 	// PostgreSQL backend. Empty when not tracked for this query (e.g. a composite multi-statement
 	// batch whose sub-commands are logged as their own entries - see SafeForwardMultipleCommandsToDB).
 	DBDuration string
-	// ProxyDuration is Duration minus DBDuration: time the proxy itself spent on this query
-	// (interception, protocol handling, GUI logging) that isn't a PostgreSQL round trip. Computed
-	// once in UpdateLastQueryHistoryDuration so the GUI never has to parse/subtract duration
-	// strings itself. Empty whenever DBDuration is empty.
+	// ProxyDuration is Duration minus DBDuration: time the proxy itself spent on this query.
+	// Empty whenever DBDuration is empty.
 	ProxyDuration string
-	Running       bool // true from the moment the query is logged until UpdateLastQueryHistoryDuration runs (success or error)
+	Running       bool // true from the moment the query is logged until FinishQuery runs (success or error)
 }
 
 // isInternalNoiseQuery returns true for standard driver/internal queries we don't want in the GUI history.
@@ -41,91 +45,113 @@ func isInternalNoiseQuery(query string) bool {
 	return sqlpkg.IsDeallocateNoise(stmts[0].Stmt)
 }
 
-// SetLastQuery appends the query to the session's query history (max maxQueryHistory), marked
-// Running until UpdateLastQueryHistoryDuration runs. Internal noise queries (e.g. DEALLOCATE
-// from the driver) are not recorded. Returns whether an entry was appended: callers MUST skip
-// the matching UpdateLastQueryHistoryDuration call when this is false, since that call blindly
-// finalizes whatever is currently the last entry - if this query logged nothing (e.g. a
-// DEALLOCATE from one connection while another connection's real query is still the last entry
-// in this shared session's history), calling it anyway stomps that unrelated entry's duration.
-func (g *guiState) SetLastQuery(query string) bool {
+// bindHistory attaches the session to the server's global history log.
+func (g *guiState) bindHistory(testID string, history *HistoryLog) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if isInternalNoiseQuery(query) {
-		return false
+	g.testID = testID
+	g.history = history
+}
+
+func (g *guiState) historyLocked() *HistoryLog {
+	if g.history == nil {
+		return fallbackHistoryLog
 	}
-	g.queryHistory = append(g.queryHistory, QueryHistoryEntry{Query: query, At: time.Now(), Duration: "", Running: true})
+	return g.history
+}
+
+// LogQuery records the query as running and returns its record, or nil for internal noise (e.g.
+// DEALLOCATE from the driver), which is not recorded. Pass the record to FinishQuery: finishing a
+// record, not "the last entry", keeps another connection's query in the same sandbox from
+// receiving this one's duration.
+func (g *guiState) LogQuery(query string, origin QueryOrigin) *historyRecord {
+	if isInternalNoiseQuery(query) {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	rec := g.historyLocked().append(g.testID, origin, query)
+	g.queryHistory = append(g.queryHistory, rec)
 	if len(g.queryHistory) > maxQueryHistory {
 		g.queryHistory = g.queryHistory[1:]
 	}
-	return true
+	return rec
 }
 
-// SetLastQueryWithParams stores the query with $1, $2, ... substituted by the given args (for extended protocol).
-// connLabel is optional (e.g. connection remote address) and is prepended in the stored query for GUI.
-// Returns whether an entry was appended (see SetLastQuery) - callers must use this to decide
-// whether to finalize a matching UpdateLastQueryHistoryDuration call.
-func (d *realSessionDB) SetLastQueryWithParams(query string, args []any, connLabel string) bool {
+// LogQueryWithParams records the query with $1, $2, ... substituted by the given args (extended protocol).
+func (d *realSessionDB) LogQueryWithParams(query string, args []any, origin QueryOrigin) *historyRecord {
 	if len(args) == 0 {
-		return d.Gui.SetLastQuery(query)
+		return d.Gui.LogQuery(query, origin)
 	}
-	resolved := sqlpkg.SubstituteParams(query, args, connLabel)
-	return d.Gui.SetLastQuery(resolved)
+	return d.Gui.LogQuery(sqlpkg.SubstituteParams(query, args, ""), origin)
 }
 
-// GetQueryHistory returns a copy of the last executed queries with timestamps (oldest first), at most maxQueryHistory.
-func (g *guiState) GetQueryHistory() []QueryHistoryEntry {
+// FinishQuery sets the total and DB-only duration of rec and clears Running. Call exactly once
+// after the query finishes, on every exit path (callers use defer).
+//
+// dbElapsed is the portion of elapsed spent in the actual round trip(s) to PostgreSQL; pass 0 when
+// that isn't tracked for this call site, which leaves DBDuration/ProxyDuration empty rather than
+// reporting a misleading split.
+func (g *guiState) FinishQuery(rec *historyRecord, elapsed, dbElapsed time.Duration) {
+	if rec == nil {
+		return
+	}
+	g.mu.RLock()
+	h := g.historyLocked()
+	g.mu.RUnlock()
+	h.finish(rec, elapsed, dbElapsed)
+}
+
+// historyItems returns the session's history (oldest first) in the GUI shape.
+func (g *guiState) historyItems() []gui.QueryHistoryItem {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	if len(g.queryHistory) == 0 {
 		return nil
 	}
-	out := make([]QueryHistoryEntry, len(g.queryHistory))
-	copy(out, g.queryHistory)
+	return g.historyLocked().items(g.queryHistory)
+}
+
+// GetQueryHistory returns a copy of the session's latest queries (oldest first), at most maxQueryHistory.
+func (g *guiState) GetQueryHistory() []QueryHistoryEntry {
+	items := g.historyItems()
+	if items == nil {
+		return nil
+	}
+	out := make([]QueryHistoryEntry, len(items))
+	for i, it := range items {
+		at, _ := time.Parse(time.RFC3339Nano, it.At)
+		out[i] = QueryHistoryEntry{
+			Seq: it.Seq, Query: it.Query, At: at, Duration: it.Duration, DBDuration: it.DBDuration,
+			ProxyDuration: it.ProxyDuration, Running: it.Running,
+			Origin: QueryOrigin{Conn: it.Conn, RemoteAddr: it.RemoteAddr, AppName: it.AppName, User: it.User, Database: it.Database},
+		}
+	}
 	return out
+}
+
+func (g *guiState) lastItem() (gui.QueryHistoryItem, bool) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if len(g.queryHistory) == 0 {
+		return gui.QueryHistoryItem{}, false
+	}
+	return g.historyLocked().items(g.queryHistory[len(g.queryHistory)-1:])[0], true
+}
+
+// GetLastQuery returns the last executed query for this session (for GUI/status).
+func (g *guiState) GetLastQuery() string {
+	it, _ := g.lastItem()
+	return it.Query
 }
 
 // GetLastQueryDuration returns the duration of the last query in history (for GUI "last query" column), or "" if none.
 func (g *guiState) GetLastQueryDuration() string {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-	if len(g.queryHistory) == 0 {
-		return ""
-	}
-	return g.queryHistory[len(g.queryHistory)-1].Duration
+	it, _ := g.lastItem()
+	return it.Duration
 }
 
-// UpdateLastQueryHistoryDuration sets the total and DB-only duration of the most recently
-// appended query and clears Running. Call exactly once after the query finishes, on every exit
-// path (success or error) — callers use defer for this so a failed query never gets stuck showing
-// as Running.
-//
-// dbElapsed is the portion of elapsed spent in the actual round trip(s) to PostgreSQL; pass 0 when
-// that isn't tracked for this call site (see DBDuration on QueryHistoryEntry), which leaves
-// DBDuration/ProxyDuration empty rather than reporting a misleading split.
-func (g *guiState) UpdateLastQueryHistoryDuration(elapsed, dbElapsed time.Duration) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if len(g.queryHistory) == 0 {
-		return
-	}
-	last := &g.queryHistory[len(g.queryHistory)-1]
-	last.Running = false
-	if elapsed == 0 {
-		last.Duration = ""
-	} else {
-		last.Duration = elapsed.String()
-	}
-	if dbElapsed <= 0 {
-		last.DBDuration = ""
-		last.ProxyDuration = ""
-		return
-	}
-	last.DBDuration = dbElapsed.String()
-	last.ProxyDuration = (elapsed - dbElapsed).String()
-}
-
-// ClearLastQuery removes the last query from history so GetLastQuery() returns "" or the previous query.
+// ClearLastQuery removes the last query from the session's view (the global log keeps it).
 func (g *guiState) ClearLastQuery() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -134,7 +160,7 @@ func (g *guiState) ClearLastQuery() {
 	}
 }
 
-// ClearQueryHistory clears the query history (called when session is closed or via GUI).
+// ClearQueryHistory clears the session's view (GUI "Clear log"); the global log keeps the entries.
 func (g *guiState) ClearQueryHistory() {
 	g.mu.Lock()
 	defer g.mu.Unlock()

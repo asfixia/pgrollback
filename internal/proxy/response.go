@@ -23,7 +23,7 @@ func (p *proxyConnection) SendSelectResults(rows pgx.Rows) (time.Duration, error
 // resolveFieldDescriptions determines the RowDescription fields and optional return OIDs
 // for a query result. It parses the query to detect RETURNING clauses and builds synthetic
 // field descriptions when needed; otherwise falls back to the backend's FieldDescriptions.
-func resolveFieldDescriptions(query string, rows pgx.Rows) (fields []pgproto3.FieldDescription, returnOIDs []uint32, returnsSet bool) {
+func resolveFieldDescriptions(query string, rows pgx.Rows) (fields []pgproto3.FieldDescription, returnsSet bool) {
 	var cols []sql.ReturningColumn
 	if query != "" {
 		if stmts, err := sql.ParseStatements(query); err == nil && len(stmts) > 0 && stmts[0].Stmt != nil {
@@ -44,7 +44,6 @@ func resolveFieldDescriptions(query string, rows pgx.Rows) (fields []pgproto3.Fi
 			oids[i] = c.OID
 		}
 		fields = protocol.FieldDescriptionsFromNamesAndOIDs(names, oids)
-		returnOIDs = oids
 	}
 	if fields == nil {
 		fieldDescs := rows.FieldDescriptions()
@@ -58,14 +57,13 @@ func resolveFieldDescriptions(query string, rows pgx.Rows) (fields []pgproto3.Fi
 					oid = 20
 				}
 				fields = protocol.FieldDescriptionsFromNamesAndOIDs([]string{"id"}, []uint32{oid})
-				returnOIDs = []uint32{oid}
 			}
 		}
 		if fields == nil {
 			fields = protocol.ConvertFieldDescriptions(fieldDescs)
 		}
 	}
-	return fields, returnOIDs, returnsSet
+	return fields, returnsSet
 }
 
 // SendSelectResultsWithQuery envia resultados; se query tiver RETURNING, usa o mesmo RowDescription
@@ -75,7 +73,7 @@ func resolveFieldDescriptions(query string, rows pgx.Rows) (fields []pgproto3.Fi
 // the row-conversion and backend.Send() calls in the same loop (proxy-side work), so callers can
 // report accurate DB-vs-proxy-overhead timing even though both happen interleaved per row.
 func (p *proxyConnection) SendSelectResultsWithQuery(rows pgx.Rows, query string) (time.Duration, error) {
-	fields, returnOIDs, returnsSet := resolveFieldDescriptions(query, rows)
+	fields, returnsSet := resolveFieldDescriptions(query, rows)
 	if os.Getenv("PGROLLBACK_LOG_MESSAGE_ORDER") == "1" {
 		log.Printf("[MSG_ORDER] SEND RowDescription: %d cols", len(fields))
 	}
@@ -91,20 +89,7 @@ func (p *proxyConnection) SendSelectResultsWithQuery(rows pgx.Rows, query string
 			break
 		}
 		rowCount++
-		rawValues := rows.RawValues()
-		if len(returnOIDs) > 0 && len(rawValues) == len(returnOIDs) {
-			// Synthetic RowDescription uses Format 0 (text); convert binary backend values to text
-			textValues := make([][]byte, len(rawValues))
-			for i, raw := range rawValues {
-				oid := uint32(25)
-				if i < len(returnOIDs) {
-					oid = returnOIDs[i]
-				}
-				textValues[i] = protocol.RawValueToText(oid, raw)
-			}
-			rawValues = textValues
-		}
-		p.backend.Send(&pgproto3.DataRow{Values: rawValues})
+		p.backend.Send(&pgproto3.DataRow{Values: rows.RawValues()})
 	}
 	if query != "" && returnsSet && rowCount == 0 {
 		preview := strings.TrimSpace(query)

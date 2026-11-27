@@ -17,6 +17,14 @@ type mockProvider struct {
 	destroyErr     error
 	clearErr       error
 	hub            *Hub
+	history        HistoryPage
+	historyCalls   []historyCall
+}
+
+type historyCall struct {
+	testID   string
+	sinceSeq uint64
+	limit    int
 }
 
 // Subscribe lazily creates a Hub so tests that don't care about events still satisfy
@@ -40,6 +48,11 @@ func (m *mockProvider) DestroySession(testID string) error {
 func (m *mockProvider) ClearHistory(testID string) error {
 	m.clearedHistory = append(m.clearedHistory, testID)
 	return m.clearErr
+}
+
+func (m *mockProvider) History(testID string, sinceSeq uint64, limit int) HistoryPage {
+	m.historyCalls = append(m.historyCalls, historyCall{testID, sinceSeq, limit})
+	return m.history
 }
 
 func (m *mockProvider) DestroyAllSessions() (int, error) {
@@ -387,5 +400,37 @@ func TestHTMLWithBase_SlashBase(t *testing.T) {
 	html := HTMLWithBase("/")
 	if !strings.Contains(html, "/api/sessions") {
 		t.Error("HTMLWithBase('/') should contain /api/sessions")
+	}
+}
+
+func TestAPIHistory_PassesFiltersAndReturnsPage(t *testing.T) {
+	m := &mockProvider{history: HistoryPage{
+		Entries:   []HistoryEntry{{TestID: "parque-cafeeiro", QueryHistoryItem: QueryHistoryItem{Seq: 8, Query: "SELECT 1", Conn: 3, AppName: "parque-cafeeiro"}}},
+		OldestSeq: 5, LastSeq: 8, Truncated: true,
+	}}
+	rec := httptest.NewRecorder()
+	NewMux(m).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/history?session=parque-cafeeiro&since_seq=2&limit=10", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if len(m.historyCalls) != 1 || m.historyCalls[0] != (historyCall{"parque-cafeeiro", 2, 10}) {
+		t.Fatalf("History calls = %+v", m.historyCalls)
+	}
+	var page HistoryPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if !page.Truncated || page.OldestSeq != 5 || len(page.Entries) != 1 || page.Entries[0].Seq != 8 || page.Entries[0].TestID != "parque-cafeeiro" || page.Entries[0].Conn != 3 {
+		t.Errorf("page = %+v", page)
+	}
+}
+
+func TestAPIHistory_RejectsBadParameters(t *testing.T) {
+	for _, q := range []string{"since_seq=-1", "since_seq=x", "limit=0", "limit=abc"} {
+		rec := httptest.NewRecorder()
+		NewMux(&mockProvider{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/history?"+q, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", q, rec.Code)
+		}
 	}
 }

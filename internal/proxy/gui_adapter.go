@@ -30,6 +30,10 @@ func (a *sessionProviderAdapter) Subscribe() (<-chan gui.Event, func()) {
 	return a.s.PgRollback.Events.Subscribe(32)
 }
 
+func (a *sessionProviderAdapter) History(testID string, sinceSeq uint64, limit int) gui.HistoryPage {
+	return a.s.PgRollback.historyLog().Since(testID, sinceSeq, limit)
+}
+
 func (a *sessionProviderAdapter) DestroySession(testID string) error {
 	return a.s.PgRollback.DestroySession(testID)
 }
