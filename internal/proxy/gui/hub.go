@@ -11,13 +11,20 @@ const (
 	EventSnapshot EventType = "snapshot"
 	// EventSessionUpdate carries a single changed session (query started/finished).
 	EventSessionUpdate EventType = "session_update"
+	// EventHistoryAppend / EventHistoryFinish carry one query of the global history when it starts
+	// and when it finishes. A client that sees a gap in Seq reads the missing ones from /api/history.
+	EventHistoryAppend EventType = "history_append"
+	EventHistoryFinish EventType = "history_finish"
 )
 
 // Event is one message pushed to GUI subscribers (e.g. over SSE).
+// Sessions sent in events carry no QueryHistory: the history travels as its own events.
 type Event struct {
 	Type     EventType     `json:"type"`
 	Session  *SessionInfo  `json:"session,omitempty"`
 	Sessions []SessionInfo `json:"sessions,omitempty"`
+	Entry    *HistoryEntry `json:"entry,omitempty"`
+	LastSeq  uint64        `json:"last_seq,omitempty"` // snapshot: newest seq of the history when it was taken
 }
 
 // Hub is a simple in-memory pub/sub broadcaster for Events. The zero value is not usable;

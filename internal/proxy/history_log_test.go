@@ -92,3 +92,20 @@ func TestHistory_SurvivesSessionDestroy(t *testing.T) {
 		t.Errorf("history after destroy = %+v, want the INSERT with its origin", page.Entries)
 	}
 }
+
+// The GUI follows the history through these events; a query shows up when it starts and its
+// duration when it finishes, both carrying the same seq.
+func TestHistoryLog_PublishesAppendAndFinish(t *testing.T) {
+	var events []gui.Event
+	h := NewHistoryLog(10, nil, nil)
+	h.publish = func(e gui.Event) { events = append(events, e) }
+	rec := h.append("a", QueryOrigin{Conn: 3}, "SELECT 1")
+	h.finish(rec, 2*time.Millisecond, 0)
+
+	if len(events) != 2 || events[0].Type != gui.EventHistoryAppend || events[1].Type != gui.EventHistoryFinish {
+		t.Fatalf("events = %+v, want append then finish", events)
+	}
+	if a, f := events[0].Entry, events[1].Entry; a.Seq != 1 || f.Seq != 1 || !a.Running || f.Running || f.Duration != "2ms" || a.Conn != 3 {
+		t.Errorf("append = %+v, finish = %+v", a, f)
+	}
+}

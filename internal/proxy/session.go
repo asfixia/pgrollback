@@ -261,6 +261,7 @@ func NewPgRollback(postgresHost string, postgresPort int, postgresDB, postgresUs
 		Events:            gui.NewHub(),
 		History:           newHistoryLogFromConfig(),
 	}
+	p.History.publish = p.Events.Publish
 	p.startLockStatusPoller()
 	return p
 }
@@ -330,6 +331,7 @@ func (p *PgRollback) PublishSessionUpdate(testID string) {
 	if !ok {
 		return
 	}
+	info.QueryHistory = nil
 	p.Events.Publish(gui.Event{Type: gui.EventSessionUpdate, Session: &info})
 }
 
@@ -344,10 +346,11 @@ func (p *PgRollback) PublishSnapshot() {
 	list := make([]gui.SessionInfo, 0, len(sessions))
 	for testID := range sessions {
 		if info, ok := p.sessionInfoWithoutLockStatus(testID); ok {
+			info.QueryHistory = nil
 			list = append(list, info)
 		}
 	}
-	p.Events.Publish(gui.Event{Type: gui.EventSnapshot, Sessions: list})
+	p.Events.Publish(gui.Event{Type: gui.EventSnapshot, Sessions: list, LastSeq: p.historyLog().LastSeq()})
 }
 
 // GetOrCreateSession obtém uma sessão existente ou cria uma nova para o testID

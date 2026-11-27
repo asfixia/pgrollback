@@ -369,37 +369,15 @@ func TestServeHome_UnknownPath404(t *testing.T) {
 
 // --- HTML generation ---
 
-func TestHTML_ContainsAPIBase(t *testing.T) {
-	html := HTML()
-	if strings.Contains(html, "__API_BASE__") {
-		t.Error("HTML() should not contain the placeholder __API_BASE__")
-	}
-	if !strings.Contains(html, "/api/sessions") {
-		t.Error("HTML() should contain /api/sessions")
-	}
-}
-
-func TestHTMLWithBase_CustomBase(t *testing.T) {
-	html := HTMLWithBase("/myprefix")
-	if strings.Contains(html, "__API_BASE__") {
-		t.Error("HTMLWithBase should not contain placeholder")
-	}
-	if !strings.Contains(html, "/myprefix/api/sessions") {
-		t.Error("HTMLWithBase('/myprefix') should contain /myprefix/api/sessions")
-	}
-}
-
-func TestHTMLWithBase_EmptyBase(t *testing.T) {
-	html := HTMLWithBase("")
-	if !strings.Contains(html, "/api/sessions") {
-		t.Error("HTMLWithBase('') should contain /api/sessions")
-	}
-}
-
-func TestHTMLWithBase_SlashBase(t *testing.T) {
-	html := HTMLWithBase("/")
-	if !strings.Contains(html, "/api/sessions") {
-		t.Error("HTMLWithBase('/') should contain /api/sessions")
+func TestHTMLWithBase_SetsAPIBase(t *testing.T) {
+	for base, want := range map[string]string{"": "/api", "/": "/api", "/myprefix": "/myprefix/api"} {
+		html := HTMLWithBase(base)
+		if strings.Contains(html, "__API_BASE__") || strings.Contains(html, "/*__CSS__*/") || strings.Contains(html, "/*__JS__*/") {
+			t.Errorf("HTMLWithBase(%q) left a placeholder", base)
+		}
+		if !strings.Contains(html, "var API_BASE = '"+want+"';") {
+			t.Errorf("HTMLWithBase(%q) should set API_BASE to %q", base, want)
+		}
 	}
 }
 

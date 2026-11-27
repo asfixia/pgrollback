@@ -1,61 +1,8 @@
 'use strict';
 
-// Minimal DOM shim: just enough for internal/proxy/gui/html.go's embedded <script> to load and
-// run its bootstrap code under plain Node (no browser). Deliberately dumb: every method is a
-// no-op unless a specific assertion below depends on its result (see tbodyEl / escapeHtml).
-function dumbEl() {
-  var el = {
-    _text: '',
-    _html: '',
-    value: '',
-    checked: false,
-    placeholder: '',
-    className: '',
-    title: '',
-    style: {},
-    addEventListener: function () {},
-    removeEventListener: function () {},
-    setAttribute: function () {},
-    getAttribute: function () { return null; },
-    classList: { add: function () {}, remove: function () {}, toggle: function () {}, contains: function () { return false; } },
-    querySelector: function () { return null; },
-    querySelectorAll: function () { return []; },
-    closest: function () { return null; },
-    appendChild: function () {},
-  };
-  Object.defineProperty(el, 'textContent', {
-    get: function () { return el._text; },
-    // escapeHtml() relies on real <div> behavior: setting textContent then reading innerHTML
-    // back HTML-escapes &, <, > (not quotes) via the round trip through the parser/serializer.
-    set: function (v) {
-      el._text = v;
-      el._html = String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    },
-  });
-  Object.defineProperty(el, 'innerHTML', {
-    get: function () { return el._html; },
-    set: function (v) { el._html = v; },
-  });
-  return el;
-}
-
-// tbody is the one element the assertions actually inspect: render()/fullReplace() write the
-// whole sessions table into tbody.innerHTML as a single string. querySelectorAll('tr') stays
-// stubbed to return [] - accurate for a first render, where nothing exists yet to preserve
-// open-history UI state for.
-var tbodyEl = dumbEl();
-
-var document = {
-  getElementById: function (id) { return id === 'tbody' ? tbodyEl : dumbEl(); },
-  createElement: function () { return dumbEl(); },
-  querySelectorAll: function () { return []; },
-};
-var CSS = {};
-function fetch() { return Promise.reject(new Error('fetch not available in this test')); }
-function EventSource() { return { addEventListener: function () {}, onerror: null }; }
-function setInterval() { return 0; }
-function alert() {}
-function confirm() { return false; }
+// Runs the page's real <script> (extracted from HTML() by ui_render_test.go) under Node. Without a
+// document the page view does not start, so a syntax error anywhere in the script still fails here,
+// and the assertions below exercise Core: the part that decides what the page shows.
 
 function assert(cond, msg) {
   if (!cond) throw new Error('ASSERTION FAILED: ' + msg);
@@ -63,105 +10,47 @@ function assert(cond, msg) {
 
 /*__PGROLLBACK_SCRIPT__*/
 
-// --- Assertions below run against the real script extracted from html.go, not a copy. ---
+function entry(seq, testID, extra) {
+  return Object.assign({ seq: seq, test_id: testID, query: 'SELECT ' + seq, at: '2026-11-27T17:00:00Z', running: false, duration: '1ms' }, extra || {});
+}
 
-assert(typeof sessionKeys === 'function',
-  'sessionKeys must be defined (regression: a past edit overwrote its "function sessionKeys(sessions) {" ' +
-  'line, leaving its body as a bare top-level return - a syntax error that broke the entire page script)');
-assert(sessionKeys([{ test_id: 'b' }, { test_id: 'a' }]) === 'a\nb',
-  'sessionKeys must return sorted, newline-joined test IDs');
-
-assert(typeof historyListMatches === 'function', 'historyListMatches must be defined');
-assert(historyListMatches([], []) === true, 'two empty histories match');
-assert(
-  historyListMatches(
-    [{ query: 'SELECT 1', at: 't1', duration: '', running: true }],
-    [{ query: 'SELECT 1', at: 't1', duration: '1.2ms', running: false }]
-  ) === false,
-  'a query transitioning from Running to finished (same length, same query/at, different duration/running) must be detected as a change'
-);
-
-// Regression test for the FIFO-cap freeze: once history is capped at maxQueryHistory, the server
-// drops the oldest entry and appends the newest, so length never changes again. A length-only
-// diff (the old bug) treats this as "no change" forever and silently stops showing new queries.
+// Ingest: new entries are kept per session in seq order, repeats (a query's finish) update in place.
 (function () {
-  var capped = [];
-  var rolledOver = [];
-  for (var i = 0; i < 100; i++) {
-    capped.push({ query: 'q' + i, at: 't' + i, duration: '1ms', running: false });
-    rolledOver.push({ query: 'q' + (i + 1), at: 't' + (i + 1), duration: '1ms', running: false });
-  }
-  assert(capped.length === rolledOver.length, 'test setup: both windows must be the same (capped) length');
-  assert(historyListMatches(capped, rolledOver) === false,
-    'a rolled-over FIFO window (same length, different content) must be detected as a change');
+  var s = new Core.Store();
+  assert(s.ingest(entry(1, 'a')).isNew, 'first entry is new');
+  assert(s.ingest(entry(2, 'b')).isNew, 'second entry is new');
+  var again = s.ingest(entry(1, 'a', { duration: '5ms' }));
+  assert(!again.isNew && s.get(1).duration === '5ms', 'a finish updates the entry it belongs to');
+  s.ingest(entry(4, 'a'));
+  s.ingest(entry(3, 'a'));
+  assert(s.seqs('a').join(',') === '1,3,4', 'out-of-order seqs are kept in order: ' + s.seqs('a'));
 })();
 
-// End-to-end-ish: run the real render() the page uses for both the initial snapshot and the SSE
-// safety-net resync, and check the marker query text actually ends up in the rendered table HTML
-// - i.e. the log message is shown, not just recorded server-side. Also carries a db/proxy duration
-// split so this doubles as a check that the breakdown gets rendered into the query history line.
-var marker = 'ui_visibility_marker_' + Date.now();
-render([{
-  test_id: 'ui_test_session',
-  in_transaction: false,
-  last_query: 'SELECT 1 AS ' + marker,
-  last_query_duration: '1.234ms',
-  running: false,
-  query_history: [{
-    query: 'SELECT 1 AS ' + marker, at: new Date().toISOString(),
-    duration: '1.234ms', db_duration: '1.1ms', proxy_duration: '134µs', running: false,
-  }],
-}]);
-assert(tbodyEl.innerHTML.indexOf(marker) !== -1,
-  'rendered table HTML must contain the query that was logged (marker: ' + marker + ')');
-assert(tbodyEl.innerHTML.indexOf('db') !== -1 && tbodyEl.innerHTML.indexOf('proxy') !== -1,
-  'rendered table HTML must show the db/proxy duration breakdown when the entry carries one');
-
-// --- Query duration color scale ---
-
-assert(typeof durationStringToMs === 'function', 'durationStringToMs must be defined');
-assert(durationStringToMs('142µs') === 0.142, 'durationStringToMs must parse µs (' + durationStringToMs('142µs') + ')');
-assert(durationStringToMs('1.81ms') === 1.81, 'durationStringToMs must parse ms');
-assert(Math.abs(durationStringToMs('10.0093244s') - 10009.3244) < 1e-6, 'durationStringToMs must parse s');
-assert(durationStringToMs('1m0s') === 60000, 'durationStringToMs must treat compound (>=1m) Go durations as 60000ms');
-assert(durationStringToMs('') === null, 'durationStringToMs must return null for empty input');
-
-assert(typeof parseDurationToMs === 'function', 'parseDurationToMs must be defined');
-assert(parseDurationToMs('500ms') === 500, 'parseDurationToMs must parse ms');
-assert(parseDurationToMs('10s') === 10000, 'parseDurationToMs must parse s');
-assert(parseDurationToMs('1m') === 60000, 'parseDurationToMs must parse m');
-assert(isNaN(parseDurationToMs('bogus')), 'parseDurationToMs must reject unparseable input');
-
-// durationColorState defaults to the "full range" preset since this Node shim has no
-// localStorage. Read expected colors from DURATION_COLOR_PRESETS itself (defined in the real
-// script, not re-declared here) so this test tracks html.go's actual stops instead of a second,
-// hand-copied set of hex values that would silently drift out of sync.
-assert(typeof colorForDurationMs === 'function', 'colorForDurationMs must be defined');
-assert(typeof DURATION_COLOR_PRESETS === 'object' && Array.isArray(DURATION_COLOR_PRESETS.full),
-  'DURATION_COLOR_PRESETS.full must be defined');
-var fullStops = DURATION_COLOR_PRESETS.full;
-var firstStop = fullStops[0];
-var lastStop = fullStops[fullStops.length - 1];
-assert(colorForDurationMs(firstStop.ms).toLowerCase() === firstStop.color.toLowerCase(),
-  'colorForDurationMs must match the first stop\'s color exactly at its own ms');
-assert(colorForDurationMs(lastStop.ms).toLowerCase() === lastStop.color.toLowerCase(),
-  'colorForDurationMs must match the last stop\'s color exactly at its own ms');
-assert(colorForDurationMs(lastStop.ms * 10).toLowerCase() === lastStop.color.toLowerCase(),
-  'colorForDurationMs must clamp to the last stop\'s color beyond it');
+// Gap: once synced, a seq beyond maxSeq+1 means events were dropped; the page reads from maxSeq.
 (function () {
-  var midMs = (firstStop.ms + lastStop.ms) / 2;
-  var mid = colorForDurationMs(midMs);
-  assert(typeof mid === 'string' && mid[0] === '#' && mid.length === 7, 'colorForDurationMs must return a hex color mid-scale');
-  assert(mid.toLowerCase() !== firstStop.color.toLowerCase() && mid.toLowerCase() !== lastStop.color.toLowerCase(),
-    'colorForDurationMs at the midpoint must differ from both endpoints');
+  var s = new Core.Store();
+  s.ingest(entry(1, 'a'));
+  assert(s.ingest(entry(5, 'a')).gapFrom === null, 'no gap is reported before the initial load (synced)');
+  s.synced = true;
+  assert(s.ingest(entry(6, 'a')).gapFrom === null, 'consecutive seq is no gap');
+  assert(s.ingest(entry(9, 'b')).gapFrom === 6, 'skipped seqs 7..8 are reported from 6');
 })();
-assert(DURATION_COLOR_PRESETS.full.length >= 2, '"full" preset must have at least 2 color stops');
-assert(DURATION_COLOR_PRESETS.optimized.length >= 2, '"optimized" preset must have at least 2 color stops');
 
-// durationOrRunningHtml must attach a scale color to a finished query's duration badge.
+// Prune: the page keeps a bounded number of entries, dropping the oldest from every session.
 (function () {
-  var html = durationOrRunningHtml(false, null, '1.234ms');
-  assert(html.indexOf('style="color:') !== -1, 'finished duration badge must carry an inline scale color: ' + html);
+  var s = new Core.Store(10);
+  for (var i = 1; i <= 11; i++) s.ingest(entry(i, i % 2 ? 'odd' : 'even'));
+  assert(s.entries.size === 8, 'prune keeps 80% of the cap, got ' + s.entries.size);
+  assert(!s.get(1) && s.get(11), 'the oldest go first');
+  assert(s.seqs('odd')[0] === 5 && s.seqs('even')[0] === 4, 'session lists drop the pruned seqs: ' + s.seqs('odd') + ' / ' + s.seqs('even'));
 })();
+
+assert(Core.groupKey('phpunit-0ddcefbcf361e0d1') === 'phpunit', 'phpunit sandboxes group by prefix');
+assert(Core.groupKey('parque-cafeeiro') === null, 'a named session is not grouped');
+assert(Core.durationToMs('1.5ms') === 1.5 && Core.durationToMs('142µs') === 0.142 && Core.durationToMs('1m2.5s') === 62500, 'Go durations parse');
+assert(Core.speedOf(1500, 'full') === 'slow' && Core.speedOf(1500, 'optimized') === 'slow' && Core.speedOf(300, 'optimized') === 'slow' && Core.speedOf(300, 'full') === 'fast', 'speed presets');
+assert(Core.speedOf(12000, 'full') === 'very-slow', 'very slow above the second threshold');
+assert(Core.hasPlaceholders('SELECT $1') && !Core.hasPlaceholders("SELECT '1'"), 'Copy label tells when parameters were not kept');
+assert(Core.prettySql('SELECT a FROM t WHERE x = 1') === 'SELECT a\nFROM t\nWHERE x = 1', 'clauses on their own line');
 
 console.log('OK');

@@ -3,6 +3,7 @@ package gui
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -41,12 +42,17 @@ func handleAPISessionsStream(provider SessionProvider) http.HandlerFunc {
 			return true
 		}
 
-		if !writeEvent(Event{Type: EventSnapshot, Sessions: provider.GetSessions()}) {
-			return
-		}
-
+		// Subscribe before the snapshot so nothing that happens in between is missed.
 		ch, unsubscribe := provider.Subscribe()
 		defer unsubscribe()
+		sessions := provider.GetSessions()
+		for i := range sessions {
+			sessions[i].QueryHistory = nil
+		}
+		lastSeq := provider.History("", math.MaxUint64, 1).LastSeq
+		if !writeEvent(Event{Type: EventSnapshot, Sessions: sessions, LastSeq: lastSeq}) {
+			return
+		}
 
 		ticker := time.NewTicker(sseHeartbeatInterval)
 		defer ticker.Stop()

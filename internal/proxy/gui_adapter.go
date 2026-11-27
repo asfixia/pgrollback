@@ -27,7 +27,9 @@ func (a *sessionProviderAdapter) GetSessions() []gui.SessionInfo {
 // Subscribe forwards to the PgRollback event hub so the SSE handler can stream session/query
 // lifecycle events without polling.
 func (a *sessionProviderAdapter) Subscribe() (<-chan gui.Event, func()) {
-	return a.s.PgRollback.Events.Subscribe(32)
+	// A suite opening hundreds of short sessions bursts events; a dropped one costs the client a
+	// resync from /api/history, so the buffer is generous.
+	return a.s.PgRollback.Events.Subscribe(1024)
 }
 
 func (a *sessionProviderAdapter) History(testID string, sinceSeq uint64, limit int) gui.HistoryPage {

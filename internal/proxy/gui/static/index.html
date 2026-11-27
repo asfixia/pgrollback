@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pgrollback</title>
+  <link rel="icon" type="image/x-icon" href="__FAVICON_DATA_URI__">
+  <style>/*__CSS__*/</style>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">pgrollback</span>
+    <nav class="attention" aria-label="Needs attention">
+      <button type="button" class="att" id="attDefault" title="Queries from connections without application_name, routed to the default sandbox"><b>0</b> without identifier</button>
+      <button type="button" class="att" id="attLock" title="Sessions waiting on a PostgreSQL lock"><b>0</b> waiting on lock</button>
+      <button type="button" class="att" id="attSlow" title="Show only slow queries in the open session"><b>0</b> slow</button>
+    </nav>
+    <span class="stream" id="streamState">connecting…</span>
+    <button type="button" id="rollbackAllBtn" class="quiet">Roll back all…</button>
+    <button type="button" id="settingsBtn" class="quiet">Settings</button>
+  </header>
+
+  <main class="layout">
+    <aside class="sessions" aria-label="Sessions">
+      <div class="sessions-tools">
+        <input type="search" id="sessionFilter" placeholder="Filter sessions" autocomplete="off">
+        <button type="button" id="hideEndedBtn" class="link" hidden></button>
+      </div>
+      <div class="session-list" id="sessionList"></div>
+    </aside>
+
+    <section class="detail" aria-label="Session history">
+      <div class="detail-empty" id="detailEmpty">Select a session to see its queries.</div>
+      <div class="detail-head" id="detailHead" hidden>
+        <div class="detail-title">
+          <span class="detail-id" id="detailId"></span>
+          <span class="tag" id="detailTag"></span>
+          <span class="detail-state" id="detailState"></span>
+        </div>
+        <div class="detail-sub" id="detailSub"></div>
+        <div class="detail-actions">
+          <button type="button" class="link" id="slowOnlyBtn" aria-pressed="false">Slow only</button>
+          <button type="button" class="quiet" id="rollbackOneBtn">Roll back sandbox…</button>
+        </div>
+      </div>
+      <div class="history" id="history" tabindex="0"></div>
+      <button type="button" class="new-pill" id="newPill" hidden></button>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span>Proxy <code id="proxy_conn_line"></code></span>
+    <span>Backend <code id="backend_conn_masked"></code></span>
+  </footer>
+
+  <dialog id="settingsDialog">
+    <form id="settingsForm" method="dialog">
+      <h2>Settings</h2>
+      <label class="wide">Config file <input type="text" id="cfg_config_path" placeholder="Default path"></label>
+      <fieldset>
+        <legend>PostgreSQL</legend>
+        <label>Host <input type="text" id="cfg_postgres_host"></label>
+        <label>Port <input type="number" id="cfg_postgres_port"></label>
+        <label>Database <input type="text" id="cfg_postgres_database"></label>
+        <label>User <input type="text" id="cfg_postgres_user"></label>
+        <label>Password <input type="password" id="cfg_postgres_password" placeholder="Unchanged" autocomplete="off"></label>
+        <label>Session timeout <input type="text" id="cfg_postgres_session_timeout" placeholder="900s, 24h"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Proxy</legend>
+        <label>Listen host <input type="text" id="cfg_proxy_listen_host"></label>
+        <label>Listen port <input type="number" id="cfg_proxy_listen_port"></label>
+        <label>Timeout (s) <input type="number" id="cfg_proxy_timeout_sec"></label>
+        <label>Keepalive <input type="text" id="cfg_proxy_keepalive_interval" placeholder="300s"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Logging</legend>
+        <label>Level <select id="cfg_logging_level"><option value="debug">debug</option><option value="info">info</option><option value="warn">warn</option><option value="error">error</option></select></label>
+        <label>File <input type="text" id="cfg_logging_file" placeholder="Empty: stderr"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Tests</legend>
+        <label>Schema <input type="text" id="cfg_test_schema"></label>
+        <label>Context timeout <input type="text" id="cfg_test_context_timeout"></label>
+        <label>Query timeout <input type="text" id="cfg_test_query_timeout"></label>
+        <label>Ping timeout <input type="text" id="cfg_test_ping_timeout"></label>
+      </fieldset>
+      <fieldset class="wide">
+        <legend>This browser</legend>
+        <label class="wide">Slow query threshold
+          <select id="speedPreset">
+            <option value="full">Full: slow from 1 s, very slow from 10 s</option>
+            <option value="optimized">Optimized: slow from 200 ms, very slow from 2 s</option>
+          </select>
+        </label>
+      </fieldset>
+      <p class="note">Server settings are written to the config file above. The slow threshold is kept in this browser only.</p>
+      <div class="dialog-actions">
+        <button type="button" id="settingsCancel" class="quiet">Cancel</button>
+        <button type="submit" id="settingsSave" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>/*__JS__*/</script>
+</body>
+</html>

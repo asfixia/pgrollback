@@ -53,6 +53,8 @@ type HistoryLog struct {
 	seq    uint64
 	sink   io.Writer
 	shared []string
+	// publish streams each append/finish to the GUI (nil: nobody listens).
+	publish func(gui.Event)
 }
 
 const defaultHistoryRingSize = 20000
@@ -100,7 +102,6 @@ func (p *PgRollback) historyLog() *HistoryLog {
 
 func (h *HistoryLog) append(testID string, origin QueryOrigin, query string) *historyRecord {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.seq++
 	rec := &historyRecord{seq: h.seq, testID: testID, origin: origin, query: query, at: time.Now(), running: true}
 	if len(h.ring) < cap(h.ring) {
@@ -109,7 +110,19 @@ func (h *HistoryLog) append(testID string, origin QueryOrigin, query string) *hi
 		h.ring[h.start] = rec
 		h.start = (h.start + 1) % len(h.ring)
 	}
+	entry, publish := rec.entryLocked(), h.publish
+	h.mu.Unlock()
+	if publish != nil {
+		publish(gui.Event{Type: gui.EventHistoryAppend, Entry: &entry})
+	}
 	return rec
+}
+
+// LastSeq is the seq of the newest query (0 when none).
+func (h *HistoryLog) LastSeq() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.seq
 }
 
 func (h *HistoryLog) finish(rec *historyRecord, elapsed, dbElapsed time.Duration) {
@@ -125,12 +138,15 @@ func (h *HistoryLog) finish(rec *historyRecord, elapsed, dbElapsed time.Duration
 		rec.proxyDuration = (elapsed - dbElapsed).String()
 	}
 	entry := rec.entryLocked()
-	sink := h.sink
+	sink, publish := h.sink, h.publish
 	h.mu.Unlock()
 	if sink != nil {
 		if line, err := json.Marshal(entry); err == nil {
 			_, _ = sink.Write(append(line, '\n'))
 		}
+	}
+	if publish != nil {
+		publish(gui.Event{Type: gui.EventHistoryFinish, Entry: &entry})
 	}
 }
 
