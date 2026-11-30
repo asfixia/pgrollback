@@ -183,4 +183,7 @@ dialog label { display: grid; grid-template-columns: 110px 1fr; align-items: cen
 dialog label.wide { grid-column: 1 / -1; grid-template-columns: 110px 1fr; }
 dialog input, dialog select { border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; background: var(--bg); min-width: 0; }
 .note { grid-column: 1 / -1; margin: 0; color: var(--faint); font-size: 12px; }
+.grow { display: grid; grid-template-columns: auto 110px 1fr 72px; align-items: center; gap: 4px 8px; }
+.grow input[readonly] { color: var(--muted); background: transparent; }
+.ghint { grid-column: 2 / -1; color: var(--faint); font-size: 12px; overflow-wrap: anywhere; }
 .dialog-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }

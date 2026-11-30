@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,70 @@ type Config struct {
 	Logging  LoggingConfig  `yaml:"logging" json:"logging"`
 	History  HistoryConfig  `yaml:"history" json:"history"`
 	Test     TestConfig     `yaml:"test" json:"test"`
+	// SandboxGroups put the connections of one tool in one sandbox: pgAdmin and DBeaver open a
+	// connection per window, each with its own application_name, and as separate sandboxes they
+	// neither see each other's changes nor get past each other's locks (a View Data SELECT keeps
+	// the table locked until its sandbox ends, so a DROP from the tree waits forever).
+	SandboxGroups []SandboxGroup `yaml:"sandbox_groups" json:"sandbox_groups"`
+}
+
+// SandboxGroup sends every connection whose application_name matches Pattern to the sandbox Name.
+// Rules are tried in order; the first enabled match wins.
+type SandboxGroup struct {
+	Name    string `yaml:"name" json:"name"`
+	Pattern string `yaml:"pattern" json:"pattern"` // Go regexp on application_name
+	Enabled bool   `yaml:"enabled" json:"enabled"`
+	// Builtin rules come from BuiltinSandboxGroups: a config file only switches them on or off.
+	Builtin bool `yaml:"builtin,omitempty" json:"builtin,omitempty"`
+}
+
+// BuiltinSandboxGroups are the tools known to open several connections with different names.
+func BuiltinSandboxGroups() []SandboxGroup {
+	return []SandboxGroup{
+		// "pgAdmin 4 - DB:cit" (object tree), "pgAdmin 4 - CONN:70828" (Query Tool, View Data)
+		{Name: "pgadmin", Pattern: `^pgAdmin \d+ - `, Enabled: true, Builtin: true},
+		// "DBeaver 24.1.0 - Main <conn>", "DBeaver 24.1.0 - Metadata <conn>", "DBeaver 24.1.0 - SQLEditor <script>"
+		{Name: "dbeaver", Pattern: `^DBeaver \d`, Enabled: true, Builtin: true},
+		// "DataGrip 2024.1.2"
+		{Name: "datagrip", Pattern: `^DataGrip \d`, Enabled: false, Builtin: true},
+	}
+}
+
+// normalizeSandboxGroups keeps the custom rules first (a rule written for one connection is
+// more specific than a tool-wide one), then every built-in with the pattern of this version and
+// the on/off choice saved in the file, so a file saved before a built-in existed still gets it.
+func normalizeSandboxGroups(groups []SandboxGroup) []SandboxGroup {
+	saved := map[string]bool{}
+	var out []SandboxGroup
+	for _, g := range groups {
+		if g.Builtin {
+			saved[g.Name] = g.Enabled
+			continue
+		}
+		out = append(out, g)
+	}
+	for _, b := range BuiltinSandboxGroups() {
+		if enabled, ok := saved[b.Name]; ok {
+			b.Enabled = enabled
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+func validateSandboxGroups(groups []SandboxGroup) error {
+	for _, g := range groups {
+		if strings.TrimSpace(g.Name) == "" {
+			return fmt.Errorf("sandbox group with pattern %q has no name", g.Pattern)
+		}
+		if g.Pattern == "" {
+			return fmt.Errorf("sandbox group %q has no pattern", g.Name)
+		}
+		if _, err := regexp.Compile(g.Pattern); err != nil {
+			return fmt.Errorf("sandbox group %q: invalid pattern: %w", g.Name, err)
+		}
+	}
+	return nil
 }
 
 type PostgresConfig struct {
@@ -150,6 +215,7 @@ func LoadConfigWithPath(configPath string) (*LoadConfigResult, error) {
 			QueryTimeout:   Duration{Duration: 5 * time.Second},
 			PingTimeout:    Duration{Duration: 3 * time.Second},
 		},
+		SandboxGroups: BuiltinSandboxGroups(),
 	}
 
 	// Determina o caminho do arquivo de configuração
@@ -195,6 +261,7 @@ func LoadConfigWithPath(configPath string) (*LoadConfigResult, error) {
 	}
 
 	loadFromEnv(config)
+	config.SandboxGroups = normalizeSandboxGroups(config.SandboxGroups)
 
 	// Log dos valores finais após aplicar variáveis de ambiente
 	if configFileUsed != "" {
@@ -302,7 +369,7 @@ func validateConfig(config *Config) error {
 	if config.Postgres.User == "" {
 		return fmt.Errorf("POSTGRES_USER is required")
 	}
-	return nil
+	return validateSandboxGroups(config.SandboxGroups)
 }
 
 // PasswordMask is the value returned for password in config API responses and in masked connection strings.
@@ -349,6 +416,7 @@ func UpdateAndSave(updated *Config) error {
 	if updated.Postgres.Password == "" || updated.Postgres.Password == PasswordMask || updated.Postgres.Password == "****" {
 		merged.Postgres.Password = current.Postgres.Password
 	}
+	merged.SandboxGroups = normalizeSandboxGroups(merged.SandboxGroups)
 	if err := validateConfig(&merged); err != nil {
 		return err
 	}

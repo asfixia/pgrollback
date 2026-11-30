@@ -13,8 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"pgrollback/pkg/protocol"
-
 	"github.com/jackc/pgx/v5/pgproto3"
 )
 
@@ -160,7 +158,7 @@ func (s *Server) waitUntilListening(host string, port int) bool {
 //
 // Reutilização de Conexões PostgreSQL por application_name:
 // - Cada cliente se conecta ao pgrollback usando application_name (via parâmetro de conexão)
-// - O application_name é extraído e convertido em testID (via protocol.ParseApplicationIdentity)
+// - O application_name é extraído e convertido em testID (via sandboxForStartup: protocol.ParseApplicationIdentity + sandbox_groups da config)
 // - O mesmo testID sempre reutiliza a mesma conexão física ao PostgreSQL real
 // - Isso é gerenciado por SessionsByTestID: cada sessão guarda sua DB (conn+tx) sob o testID
 //
@@ -406,8 +404,8 @@ func (s *Server) processConnectionStartupMessage(backend *pgproto3.Backend, clie
 	if err != nil {
 		return
 	}
-	// testID + nome para log a partir de application_name (ver protocol.ParseApplicationIdentity)
-	testID, appName := protocol.ParseApplicationIdentity(params)
+	// testID + nome para log a partir de application_name e dos sandbox_groups (sandbox_groups.go)
+	testID, appName := sandboxForStartup(params)
 
 	// Log para identificar qual teste/código está fazendo a conexão
 	remoteAddr := clientConn.RemoteAddr().String()

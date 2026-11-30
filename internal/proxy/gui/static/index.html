@@ -85,6 +85,12 @@
         <label>Query timeout <input type="text" id="cfg_test_query_timeout"></label>
         <label>Ping timeout <input type="text" id="cfg_test_ping_timeout"></label>
       </fieldset>
+      <fieldset class="wide groups">
+        <legend>Group connections</legend>
+        <p class="note">Connections whose application_name matches a rule share one sandbox: they see each other's changes and do not wait on each other's locks. Custom rules are tried before the known tools. Applies to new connections.</p>
+        <div id="groupRows"></div>
+        <div><button type="button" id="groupAdd" class="quiet">Add rule</button></div>
+      </fieldset>
       <fieldset class="wide">
         <legend>This browser</legend>
         <label class="wide">Slow query threshold

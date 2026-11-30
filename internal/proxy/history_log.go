@@ -176,9 +176,15 @@ func (h *HistoryLog) items(recs []*historyRecord) []gui.QueryHistoryItem {
 // set). Truncated means entries after sinceSeq were already dropped from the ring, so "nothing
 // found" cannot be read as "nothing happened".
 func (h *HistoryLog) Since(testID string, sinceSeq uint64, limit int) gui.HistoryPage {
+	shared := slices.Clone(h.shared)
+	for _, name := range groupSandboxNames() {
+		if !slices.Contains(shared, name) {
+			shared = append(shared, name)
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	page := gui.HistoryPage{LastSeq: h.seq, SharedSessions: h.shared, Entries: []gui.HistoryEntry{}}
+	page := gui.HistoryPage{LastSeq: h.seq, SharedSessions: shared, Entries: []gui.HistoryEntry{}}
 	if len(h.ring) == 0 {
 		return page
 	}

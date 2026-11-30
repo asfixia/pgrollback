@@ -737,6 +737,83 @@ function startApp() {
     });
   }
 
+  // ---------- sandbox groups ----------
+
+  // application_names seen in the history, for the "matches" preview of each rule.
+  function knownAppNames() {
+    var names = [];
+    store.entries.forEach(function (e) { if (e.app_name && names.indexOf(e.app_name) < 0) names.push(e.app_name); });
+    return names;
+  }
+
+  // The preview uses JavaScript regexps; the server checks the pattern as a Go regexp on save.
+  function previewMatches(pattern) {
+    if (!pattern) return '';
+    var re;
+    try { re = new RegExp(pattern); } catch (e) { return 'invalid pattern'; }
+    var hits = knownAppNames().filter(function (n) { return re.test(n); });
+    return hits.length ? 'matches ' + hits.join(', ') : 'no recent connection matches';
+  }
+
+  function groupRow(g) {
+    var row = document.createElement('div');
+    row.className = 'grow';
+    row.builtin = !!g.builtin;
+    var on = document.createElement('input');
+    on.type = 'checkbox';
+    on.checked = !!g.enabled;
+    on.title = 'Enabled';
+    var name = document.createElement('input');
+    name.type = 'text';
+    name.value = g.name || '';
+    name.placeholder = 'sandbox';
+    var pattern = document.createElement('input');
+    pattern.type = 'text';
+    pattern.value = g.pattern || '';
+    pattern.placeholder = '^My tool ';
+    var hint = document.createElement('span');
+    hint.className = 'ghint';
+    var refresh = function () { hint.textContent = previewMatches(pattern.value); };
+    pattern.addEventListener('input', refresh);
+    row.appendChild(on);
+    row.appendChild(name);
+    row.appendChild(pattern);
+    if (g.builtin) {
+      name.readOnly = pattern.readOnly = true;
+      row.appendChild(document.createElement('span'));
+    } else {
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'quiet';
+      del.textContent = 'Remove';
+      del.addEventListener('click', function () { row.remove(); });
+      row.appendChild(del);
+    }
+    row.appendChild(hint);
+    row.read = function () { return { name: name.value.trim(), pattern: pattern.value, enabled: on.checked, builtin: row.builtin }; };
+    refresh();
+    return row;
+  }
+
+  function renderGroups(groups) {
+    var box = $('groupRows');
+    box.textContent = '';
+    // Known tools first on screen; the server keeps custom rules first when matching.
+    groups.filter(function (g) { return g.builtin; }).concat(groups.filter(function (g) { return !g.builtin; }))
+      .forEach(function (g) { box.appendChild(groupRow(g)); });
+  }
+
+  function readGroups() {
+    return Array.prototype.map.call($('groupRows').children, function (row) { return row.read(); })
+      .filter(function (g) { return g.builtin || g.name || g.pattern; });
+  }
+
+  $('groupAdd').addEventListener('click', function () {
+    var row = groupRow({ enabled: true });
+    $('groupRows').appendChild(row);
+    row.querySelector('input[type=text]').focus();
+  });
+
   var dialog = $('settingsDialog');
   $('settingsBtn').addEventListener('click', function () {
     loadedConfig = null;
@@ -765,6 +842,7 @@ function startApp() {
       $('cfg_test_context_timeout').value = t.context_timeout || '';
       $('cfg_test_query_timeout').value = t.query_timeout || '';
       $('cfg_test_ping_timeout').value = t.ping_timeout || '';
+      renderGroups(c.sandbox_groups || []);
       $('settingsSave').disabled = false;
     }).catch(function (e) { alert('Could not read the config: ' + e.message); });
   });
@@ -806,14 +884,19 @@ function startApp() {
         context_timeout: $('cfg_test_context_timeout').value,
         query_timeout: $('cfg_test_query_timeout').value,
         ping_timeout: $('cfg_test_ping_timeout').value
-      })
+      }),
+      sandbox_groups: readGroups()
     });
     fetch(API_BASE + '/config/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ config: merged, config_path: $('cfg_config_path').value })
     }).then(function (r) {
-      if (r.ok) { dialog.close(); loadConfig(); } else r.text().then(function (t) { alert(t); });
+      if (!r.ok) { r.text().then(function (t) { alert(t); }); return; }
+      dialog.close();
+      loadConfig();
+      // Sandboxes of newly enabled groups go to the Shared block when their first query arrives.
+      merged.sandbox_groups.forEach(function (g) { if (g.enabled && sharedIds.indexOf(g.name) < 0) sharedIds.push(g.name); });
     }).catch(function (e) { alert('Save failed: ' + e.message); });
   });
 
