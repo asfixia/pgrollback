@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/davecgh/go-spew/spew"
@@ -49,6 +50,10 @@ func printRLog(format string, v interface{}) {
 // statements so the shared backend stays clean.
 type proxyConnection struct {
 	origin                   QueryOrigin // recorded with every query this connection runs
+	testID                   string
+	cancelKey                pgproto3.BackendKeyData // sent at startup; a CancelRequest with it targets this connection
+	executing                atomic.Bool             // a query is being processed (cancel is forwarded only then)
+	suspendedPortals         map[string]*suspendedPortal
 	clientConn               net.Conn
 	backend                  *pgproto3.Backend
 	server                   *Server
@@ -76,6 +81,8 @@ type proxyConnection struct {
 func (server *Server) startProxy(testID string, clientConn net.Conn, backend *pgproto3.Backend, origin QueryOrigin) {
 	proxy := &proxyConnection{
 		origin:                   origin,
+		testID:                   testID,
+		cancelKey:                newCancelKey(origin.Conn),
 		clientConn:               clientConn,
 		backend:                  backend,
 		server:                   server,
@@ -102,6 +109,9 @@ func (server *Server) startProxy(testID string, clientConn net.Conn, backend *pg
 		log.Printf("[PROXY] session %s is tearing down; rejecting proxy client", testID)
 		return
 	}
+
+	server.cancels.register(proxy)
+	defer server.cancels.unregister(proxy)
 
 	// Inicia o loop de mensagens refatorado em message_loop.go
 	// unregisterProxyClient is deferred inside RunMessageLoop so it runs before disconnect cleanup;
@@ -195,6 +205,7 @@ func (p *proxyConnection) SetStatementDescriptionLocked(name string, sd *pgconn.
 func (p *proxyConnection) BindPortal(portalName, statementName string, parameters [][]byte, formatCodes []int16, resultFormatCodes ...[]int16) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	delete(p.suspendedPortals, portalName)
 	p.portalToStatement[portalName] = statementName
 	if parameters != nil {
 		dup := make([][]byte, len(parameters))
@@ -267,6 +278,7 @@ func (p *proxyConnection) CloseStatementOrPortal(objectType byte, name string) {
 		delete(p.statementDescs, name)
 		delete(p.multiStatementStatements, name)
 	case 'P':
+		delete(p.suspendedPortals, name)
 		delete(p.portalToStatement, name)
 		delete(p.portalParams, name)
 		delete(p.portalFormatCodes, name)
@@ -325,6 +337,7 @@ func (p *proxyConnection) clearStatementPortalState() {
 	p.portalFormatCodes = make(map[string][]int16)
 	p.portalResultFormats = make(map[string][]int16)
 	p.multiStatementStatements = make(map[string]struct{})
+	p.suspendedPortals = nil
 }
 
 // deallocateBackendStatementsOnDisconnect deallocates all backend prepared statements that were
@@ -542,12 +555,12 @@ func (p *proxyConnection) sendInitialProtocolMessages() error {
 			ps := &cache.ParameterStatuses[i]
 			p.backend.Send(&pgproto3.ParameterStatus{Name: ps.Name, Value: ps.Value})
 		}
-		p.backend.Send(&pgproto3.BackendKeyData{ProcessID: cache.BackendKeyData.ProcessID, SecretKey: cache.BackendKeyData.SecretKey})
+		p.backend.Send(&p.cancelKey)
 	} else {
 		p.backend.Send(&pgproto3.ParameterStatus{Name: "server_version", Value: "14.0"})
 		p.backend.Send(&pgproto3.ParameterStatus{Name: "client_encoding", Value: "UTF8"})
 		p.backend.Send(&pgproto3.ParameterStatus{Name: "DateStyle", Value: "ISO"})
-		p.backend.Send(&pgproto3.BackendKeyData{ProcessID: 12345, SecretKey: 67890})
+		p.backend.Send(&p.cancelKey)
 	}
 	p.backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
 

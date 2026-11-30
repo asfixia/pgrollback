@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"pgrollback/pkg/sql"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
 
@@ -91,6 +93,11 @@ func (p *proxyConnection) SendSelectResultsWithQuery(rows pgx.Rows, query string
 		rowCount++
 		p.backend.Send(&pgproto3.DataRow{Values: rows.RawValues()})
 	}
+	// An error PostgreSQL sends after some rows (cancel, statement_timeout, division by zero in a
+	// later row) ends the loop like the last row does; the client must get it, not CommandComplete.
+	if err := rows.Err(); err != nil {
+		return dbWait, err
+	}
 	if query != "" && returnsSet && rowCount == 0 {
 		preview := strings.TrimSpace(query)
 		if len(preview) > 120 {
@@ -143,12 +150,25 @@ func (p *proxyConnection) SendReadyForQuery() {
 // SendErrorResponse constrói e envia uma mensagem de erro PostgreSQL padrão.
 // Seguido por ReadyForQuery para garantir que o cliente possa continuar.
 func (p *proxyConnection) SendErrorResponse(err error) {
-	p.backend.Send(&pgproto3.ErrorResponse{
-		Severity: "ERROR",
-		Message:  err.Error(),
-		Code:     "XX000", // Internal Error como default
-	})
+	p.backend.Send(errorResponseFor(err))
 	p.SendReadyForQuery()
+}
+
+// errorResponseFor passes a PostgreSQL error to the client as PostgreSQL sent it: drivers act on
+// the SQLSTATE (23505 unique violation, 57014 query canceled, 40001 serialization failure), which
+// a generic XX000 hides. Errors of the proxy itself stay XX000.
+func errorResponseFor(err error) *pgproto3.ErrorResponse {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return &pgproto3.ErrorResponse{
+			Severity: pgErr.Severity, Code: pgErr.Code,
+			Message: pgErr.Message, Detail: pgErr.Detail, Hint: pgErr.Hint, Where: pgErr.Where,
+			SchemaName: pgErr.SchemaName, TableName: pgErr.TableName, ColumnName: pgErr.ColumnName,
+			DataTypeName: pgErr.DataTypeName, ConstraintName: pgErr.ConstraintName,
+			File: pgErr.File, Line: pgErr.Line, Routine: pgErr.Routine,
+		}
+	}
+	return &pgproto3.ErrorResponse{Severity: "ERROR", Message: err.Error(), Code: "XX000"}
 }
 
 // sendExtendedQueryErr sends an ErrorResponse for an extended-query pipeline message (Parse,
@@ -157,10 +177,6 @@ func (p *proxyConnection) SendErrorResponse(err error) {
 // are short-circuited with the original error, preventing confusing secondary errors.
 func (p *proxyConnection) sendExtendedQueryErr(err error) {
 	p.extendedQueryPendingError = err
-	p.backend.Send(&pgproto3.ErrorResponse{
-		Severity: "ERROR",
-		Message:  err.Error(),
-		Code:     "XX000",
-	})
+	p.backend.Send(errorResponseFor(err))
 	p.backend.Flush()
 }

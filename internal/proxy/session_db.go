@@ -61,6 +61,7 @@ type realSessionDB struct {
 	inUserTx             atomic.Bool  // mirrors connectionWithOpenTx != 0; lets GUI reads skip mu entirely (see HasOpenUserTransaction)
 	stopKeepalive        func()
 	ctx                  context.Context
+	cancelConn           atomic.Pointer[pgconn.PgConn] // conn.PgConn(), readable without mu (backendConnForCancel)
 }
 
 func (d *realSessionDB) GetSavepointLevel() int {
@@ -624,6 +625,7 @@ func (d *realSessionDB) close(ctx context.Context) error {
 		return fmt.Errorf("failed to close connection: %w", err)
 	}
 	d.conn = nil
+	d.cancelConn.Store(nil)
 	return nil
 }
 
@@ -731,7 +733,16 @@ func newSessionDB(conn *pgx.Conn, tx pgx.Tx, ctx context.Context) *realSessionDB
 		tx:   tx,
 		ctx:  ctx,
 	}
+	if conn != nil {
+		d.cancelConn.Store(conn.PgConn())
+	}
 	return d
+}
+
+// backendConnForCancel returns the PostgreSQL connection without taking d.mu: the query to cancel
+// holds that lock until it ends. CancelRequest opens its own connection and touches no state.
+func (d *realSessionDB) backendConnForCancel() *pgconn.PgConn {
+	return d.cancelConn.Load()
 }
 
 // contextOrBackground returns the session context when set, otherwise context.Background().

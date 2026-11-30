@@ -121,10 +121,12 @@ func (p *proxyConnection) sendDescribeFromSD(sd *pgconn.StatementDescription, ob
 // Returns dbWait: time spent inside rr.NextRow()/rr.Close() (waiting on/reading from PostgreSQL),
 // separate from the backend.Send() calls in the same loop (proxy-side work), so the caller can
 // report accurate DB-vs-proxy-overhead timing even though both happen interleaved per row.
-func (p *proxyConnection) executeViaExecPrepared(ctx context.Context, pgConn *pgconn.PgConn, stmtName string, params [][]byte, paramFormats []int16, resultFormats []int16) (time.Duration, error) {
+// maxRows > 0 (an Execute with a row limit) keeps the rows past the limit for the portal's next
+// Execute (sendPortalRows); 0 streams everything.
+func (p *proxyConnection) executeViaExecPrepared(ctx context.Context, pgConn *pgconn.PgConn, stmtName string, params [][]byte, paramFormats []int16, resultFormats []int16, portal string, maxRows uint32) (time.Duration, error) {
 	var dbWait time.Duration
+	var held [][][]byte
 	rr := pgConn.ExecPrepared(ctx, stmtName, params, paramFormats, resultFormats)
-	// Read all rows and forward as DataRow messages.
 	for {
 		t0 := time.Now()
 		hasNext := rr.NextRow()
@@ -133,7 +135,18 @@ func (p *proxyConnection) executeViaExecPrepared(ctx context.Context, pgConn *pg
 			break
 		}
 		values := rr.Values()
-		p.backend.Send(&pgproto3.DataRow{Values: values})
+		if maxRows == 0 {
+			p.backend.Send(&pgproto3.DataRow{Values: values})
+			continue
+		}
+		// Values are only valid until the next row is read.
+		row := make([][]byte, len(values))
+		for i, v := range values {
+			if v != nil {
+				row[i] = append([]byte{}, v...)
+			}
+		}
+		held = append(held, row)
 	}
 	// Close finishes reading (CommandComplete + ReadyForQuery internally).
 	t0 := time.Now()
@@ -141,6 +154,10 @@ func (p *proxyConnection) executeViaExecPrepared(ctx context.Context, pgConn *pg
 	dbWait += time.Since(t0)
 	if err != nil {
 		return dbWait, err
+	}
+	if maxRows > 0 {
+		p.sendPortalRows(portal, &suspendedPortal{rows: held, tag: []byte(tag.String())}, maxRows)
+		return dbWait, nil
 	}
 	p.backend.Send(&pgproto3.CommandComplete{CommandTag: []byte(tag.String())})
 	p.backend.Flush()
@@ -219,7 +236,11 @@ func (p *proxyConnection) RunMessageLoop(session *TestSession) {
 		switch msg := msg.(type) {
 		case *pgproto3.Query:
 			logger.Debug("[PROXY-ML] Query recebido: %s", msg.String)
+			// A simple Query closes the unnamed portal.
+			p.dropSuspendedPortal("")
+			p.executing.Store(true)
 			p.handleMessageQuery(testID, msg)
+			p.executing.Store(false)
 
 		case *pgproto3.Parse:
 			logger.Debug("[PROXY-ML] Parse recebido: %s", msg.Query)
@@ -231,7 +252,9 @@ func (p *proxyConnection) RunMessageLoop(session *TestSession) {
 
 		case *pgproto3.Execute:
 			logger.Debug("[PROXY-ML] Execute recebido: %s", msg.Portal)
+			p.executing.Store(true)
 			p.handleMessageExecute(testID, msg)
+			p.executing.Store(false)
 
 		case *pgproto3.Describe:
 			logger.Debug("[PROXY-ML] Describe recebido: %s", msg.Name)
@@ -310,6 +333,7 @@ func (p *proxyConnection) handleMessageSync() {
 	// Clear any pending extended-query error and send a single ReadyForQuery to the client.
 	// This is the ONLY place ReadyForQuery is sent for the extended-query protocol.
 	p.extendedQueryPendingError = nil
+	p.dropSuspendedPortalsAtSync()
 	p.SendReadyForQuery()
 }
 
@@ -354,6 +378,11 @@ func (p *proxyConnection) handleMessageExecute(testID string, msg *pgproto3.Exec
 	// If a previous message in this extended-query cycle failed, propagate the error (no RFQ).
 	if p.extendedQueryPendingError != nil {
 		p.sendExtendedQueryErr(p.extendedQueryPendingError)
+		return
+	}
+	// A portal suspended by an earlier Execute with a row limit continues from its pending rows.
+	if sp := p.suspendedPortals[msg.Portal]; sp != nil {
+		p.sendPortalRows(msg.Portal, sp, msg.MaxRows)
 		return
 	}
 	// Execute the prepared statement via PgConn.ExecPrepared() using per-connection
@@ -407,7 +436,7 @@ func (p *proxyConnection) handleMessageExecute(testID string, msg *pgproto3.Exec
 	// Same guard as Parse: without it the error aborts the sandbox transaction itself.
 	err := db.runWithSavepointGuardLocked(session.Context(), "pgrollback_execute_guard", func() error {
 		var execErr error
-		dbElapsed, execErr = p.executeViaExecPrepared(session.Context(), pgConn, backendStmtName, params, formatCodes, resultFormats)
+		dbElapsed, execErr = p.executeViaExecPrepared(session.Context(), pgConn, backendStmtName, params, formatCodes, resultFormats, msg.Portal, msg.MaxRows)
 		return execErr
 	})
 	elapsed := time.Since(start)

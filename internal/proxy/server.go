@@ -45,6 +45,8 @@ type Server struct {
 	activeConns map[net.Conn]struct{}
 	// GUI on same port; non-nil when NewServer(..., withGUI=true). Owns inject listener + HTTP server.
 	gui *samePortGUIServer
+	// cancels finds the client connection a CancelRequest is for (cancel_and_portals.go).
+	cancels cancelRegistry
 }
 
 // ListenHost returns the host the server is bound to (e.g. "127.0.0.1").
@@ -300,6 +302,10 @@ func (s *Server) handleConnection(clientConn net.Conn) {
 		return
 	}
 
+	if length == cancelRequestLength {
+		s.handleSixteenByteFrame(clientConn, length)
+		return
+	}
 	if !IsSSLRequestLength(length) {
 		s.resumeStartupMessageAfterLengthPrefix(clientConn, length)
 		return
