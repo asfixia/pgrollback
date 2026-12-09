@@ -283,7 +283,7 @@ function startApp() {
       s.row.style.gridTemplateColumns = '1fr auto auto';
     }
     if (s.kind === 'member') updateGroup(Core.groupKey(s.id));
-    if (s.id === selectedId) renderDetailHead();
+    if (s.id === selectedId) { renderDetailHead(); refreshRunningRows(s.id); }
   }
 
   function applySnapshot(list) {
@@ -431,10 +431,21 @@ function startApp() {
   function fillDuration(row, e) {
     var dur = row.querySelector('.q-meta > span');
     var split = row.querySelector('.split');
+    var lock = e.running ? waitingLock(e.test_id) : null;
+    row.classList.toggle('is-blocked', !!lock);
+    var lockLine = row.querySelector('.q-lock');
+    if (lock && !lockLine) {
+      lockLine = document.createElement('div');
+      lockLine.className = 'q-lock';
+      row.insertBefore(lockLine, row.querySelector('.sql'));
+    }
+    if (lockLine && !lock) lockLine.remove();
+    if (lock) lockLine.textContent = lockText(lock);
     if (e.running) {
       dur.className = 'dur running';
       dur.dataset.start = String(new Date(e.at).getTime());
-      dur.textContent = 'running';
+      dur.dataset.label = lock ? 'waiting on lock' : 'running';
+      tickDuration(dur, Date.now());
       split.textContent = '';
       row.classList.remove('is-slow');
       return;
@@ -446,6 +457,36 @@ function startApp() {
     dur.textContent = Core.formatMs(ms) + (speed === 'very-slow' ? ' · very slow' : speed === 'slow' ? ' · slow' : '');
     row.classList.toggle('is-slow', speed !== 'fast');
     split.textContent = e.db_duration ? 'db ' + Core.formatMs(Core.durationToMs(e.db_duration)) + ' · proxy ' + Core.formatMs(Core.durationToMs(e.proxy_duration)) : '';
+  }
+
+  // The lock status is per sandbox: its backend runs one query at a time, so the sandbox's running
+  // queries are the ones held up (the one PostgreSQL blocks and any queued behind it).
+  function waitingLock(testID) {
+    var s = sessions.get(testID);
+    var ls = s && s.live && s.summary && s.summary.lock_status;
+    return ls && ls.waiting_on_lock ? ls : null;
+  }
+
+  function lockText(ls) {
+    var who = ls.blocker_test_id ? 'sandbox ' + ls.blocker_test_id : ls.blocker_application_name ? ls.blocker_application_name : '';
+    return 'Waiting for ' + (ls.lock_mode || 'a lock') + (ls.locked_relation ? ' on ' + ls.locked_relation : '') +
+      (who || ls.blocker_pid ? ', held by ' + (who || 'PID ' + ls.blocker_pid) + (who && ls.blocker_pid ? ' (PID ' + ls.blocker_pid + ')' : '') : '');
+  }
+
+  function tickDuration(el, now) {
+    var ms = now - Number(el.dataset.start);
+    var label = el.dataset.label || 'running';
+    el.textContent = ms < 1000 ? label : label + ' ' + Core.formatMs(ms);
+  }
+
+  // A lock status change repaints the running rows of that sandbox on screen.
+  function refreshRunningRows(testID) {
+    if (testID !== selectedId) return;
+    store.seqs(testID).forEach(function (seq) {
+      var e = store.get(seq);
+      var row = rowBySeq.get(seq);
+      if (e && row && (e.running || row.classList.contains('is-blocked'))) fillDuration(row, e);
+    });
   }
 
   function copyText(text, btn) {
@@ -696,10 +737,7 @@ function startApp() {
   // Running queries tick here; nothing else on screen changes without an event.
   setInterval(function () {
     var now = Date.now();
-    historyEl.querySelectorAll('.dur.running[data-start]').forEach(function (el) {
-      var ms = now - Number(el.dataset.start);
-      el.textContent = ms < 1000 ? 'running' : 'running ' + Core.formatMs(ms);
-    });
+    historyEl.querySelectorAll('.dur.running[data-start]').forEach(function (el) { tickDuration(el, now); });
   }, 1000);
 
   // ---------- actions ----------
