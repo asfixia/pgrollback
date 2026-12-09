@@ -101,6 +101,7 @@ type ProxyConfig struct {
 	ListenPort        int           `yaml:"listen_port" json:"listen_port"`
 	Timeout           time.Duration `yaml:"timeout" json:"timeout"`
 	KeepaliveInterval Duration      `yaml:"keepalive_interval" json:"keepalive_interval"` // Intervalo de ping para manter conexão viva (ex.: em debugging)
+	Language          string        `yaml:"language" json:"language"`                     // Errors the proxy itself sends to clients: "en" or "pt"
 }
 
 type LoggingConfig struct {
@@ -198,6 +199,7 @@ func LoadConfigWithPath(configPath string) (*LoadConfigResult, error) {
 			ListenPort:        5432,
 			Timeout:           3600 * time.Second,
 			KeepaliveInterval: Duration{Duration: 60 * time.Second},
+			Language:          "en",
 		},
 		Logging: LoggingConfig{
 			Level:     "info",
@@ -331,6 +333,7 @@ func loadFromEnv(config *Config) {
 				config.Proxy.KeepaliveInterval = Duration{Duration: d}
 			}
 		}, nil},
+		{"PGROLLBACK_LANGUAGE", func(v string) { config.Proxy.Language = v }, nil},
 		// Logging
 		{"PGROLLBACK_LOG_LEVEL", func(v string) { config.Logging.Level = v }, nil},
 		{"PGROLLBACK_LOG_FILE", func(v string) { config.Logging.File = v }, nil},

@@ -389,13 +389,13 @@ func (p *proxyConnection) handleMessageExecute(testID string, msg *pgproto3.Exec
 	// portal/statement state and backend-prefixed statement name. LockRun serializes backend use.
 	session := p.server.PgRollback.GetSession(testID)
 	if session == nil || session.DB == nil || session.DB.PgConn() == nil {
-		p.sendExtendedQueryErr(fmt.Errorf("sessão não encontrada para testID: %s", testID))
+		p.sendExtendedQueryErr(clientErrorf(msgSessionNotFound, testID))
 		return
 	}
 	stmtName := p.PortalStatementName(msg.Portal)
 	query, params, formatCodes, ok := p.QueryForPortal(msg.Portal)
 	if !ok {
-		p.sendExtendedQueryErr(fmt.Errorf("portal ou statement não encontrado para execução (portal=%q)", msg.Portal))
+		p.sendExtendedQueryErr(clientErrorf(msgPortalNotFound, msg.Portal))
 		return
 	}
 	var logged *historyRecord
@@ -479,7 +479,7 @@ func (p *proxyConnection) handleMessageParse(testID string, msg *pgproto3.Parse)
 	}
 	session := p.server.PgRollback.GetSession(testID)
 	if session == nil || session.DB == nil || session.DB.PgConn() == nil {
-		p.sendExtendedQueryErr(fmt.Errorf("sessão não encontrada para testID: %s", testID))
+		p.sendExtendedQueryErr(clientErrorf(msgSessionNotFound, testID))
 		return
 	}
 	// Capture DB pointer for LockRun/defer: if another goroutine runs disconnect-all, session.DB
@@ -515,7 +515,7 @@ func (p *proxyConnection) handleMessageParse(testID string, msg *pgproto3.Parse)
 		_ = pgConn.Deallocate(ctx, backendName)
 	}
 	if pgConn == nil {
-		p.sendExtendedQueryErr(fmt.Errorf("conexão backend indisponível"))
+		p.sendExtendedQueryErr(clientErrorf(msgBackendUnavailable))
 		return
 	}
 
@@ -571,7 +571,7 @@ func (p *proxyConnection) handleMessageQuery(testID string, msg *pgproto3.Query)
 func (p *proxyConnection) ProcessSimpleQuery(testID string, query string) error {
 	session := p.server.PgRollback.GetSession(testID)
 	if session == nil {
-		return fmt.Errorf("sessão não encontrada para testID: %s", testID)
+		return clientErrorf(msgSessionNotFound, testID)
 	}
 	interceptedQuery, err := p.server.PgRollback.InterceptQuery(testID, query, p.connectionID())
 	if err != nil {

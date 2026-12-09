@@ -13,7 +13,6 @@ import (
 	"pgrollback/pkg/protocol"
 	"pgrollback/pkg/sql"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
@@ -176,7 +175,7 @@ func (p *proxyConnection) executeExpandedCommands(testID string, expanded []stri
 func (p *proxyConnection) ForwardCommandToDB(testID string, query string, sendReadyForQuery bool, args ...any) error {
 	session := p.server.PgRollback.GetSession(testID)
 	if session == nil || session.DB == nil {
-		return fmt.Errorf("sessão não encontrada para testID: %s", testID)
+		return clientErrorf(msgSessionNotFound, testID)
 	}
 
 	intercepted, err := p.server.PgRollback.InterceptQuery(testID, query, p.connectionID())
@@ -187,7 +186,7 @@ func (p *proxyConnection) ForwardCommandToDB(testID string, query string, sendRe
 
 	// All commands run inside the transaction (session.DB uses tx for Query/Exec).
 	if !session.DB.HasActiveTransaction() {
-		return fmt.Errorf("sessão sem transação ativa para testID: %s", testID)
+		return clientErrorf(msgNoActiveTransaction, testID)
 	}
 
 	// SELECT and INSERT/UPDATE/DELETE ... RETURNING return rows; use Query path and send result set.
@@ -196,10 +195,10 @@ func (p *proxyConnection) ForwardCommandToDB(testID string, query string, sendRe
 		stmt = stmts[0].Stmt
 	}
 	if stmt != nil && sql.StmtReturnsResultSet(stmt) {
-		return p.ExecuteSelectQuery(testID, query, sendReadyForQuery, args...)
+		return p.ExecuteSelectQuery(testID, query, sendReadyForQuery)
 	}
 	if stmt == nil && sql.ReturnsResultSetFallback(query) {
-		return p.ExecuteSelectQuery(testID, query, sendReadyForQuery, args...)
+		return p.ExecuteSelectQuery(testID, query, sendReadyForQuery)
 	}
 
 	var tag pgconn.CommandTag
@@ -258,7 +257,7 @@ func (p *proxyConnection) ForwardCommandToDB(testID string, query string, sendRe
 				session.DB.ReleaseOpenTransaction(p.connectionID())
 			}
 			log.Printf("[PROXY] Erro na execução transacional (TCL): %v", err)
-			err = fmt.Errorf("falha ao executar comando TCL: %w", err)
+			err = clientErrorf(msgTCLFailed, err)
 			return err
 		}
 		// Apply all TCL side effects in one place: SavepointLevel, per-connection count, and release claim when count drops to 0.
@@ -274,17 +273,8 @@ func (p *proxyConnection) ForwardCommandToDB(testID string, query string, sendRe
 		}
 	}
 
-	// Envia o CommandTag real ANTES do ReadyForQuery.
-	// Aplica workaround para INSERT com oid=0 para compatibilidade com drivers.
+	// Forwarded unchanged: libpq (psql, PDO rowCount) only parses "INSERT <oid> <rows>".
 	tagStr := tag.String()
-	rowsAffected := tag.RowsAffected()
-	originalTagStr := tagStr
-
-	if strings.HasPrefix(tagStr, "INSERT 0 ") && rowsAffected >= 0 {
-		tagStr = fmt.Sprintf("INSERT %d", rowsAffected)
-		log.Printf("[PROXY] Workaround INSERT aplicado: '%s' -> '%s' (linhas=%d)", originalTagStr, tagStr, rowsAffected)
-	}
-
 	if tagStr != "" {
 		//log.Printf("[PROXY] Enviando CommandComplete: '%s'", tagStr)
 		if os.Getenv("PGROLLBACK_LOG_MESSAGE_ORDER") == "1" {
@@ -326,12 +316,12 @@ func (p *proxyConnection) safeForwardMultipleCommandsSequential(
 	session.DB.LockRun()
 	if session.DB == nil {
 		session.DB.UnlockRun()
-		return fmt.Errorf("sessão sem DB para testID: %s", testID)
+		return clientErrorf(msgSessionNoDB, testID)
 	}
 
 	if _, err := session.DB.execTxLocked(ctx, "SAVEPOINT "+multiCommandSavepointName); err != nil {
 		session.DB.UnlockRun()
-		return fmt.Errorf("criar savepoint para múltiplos comandos: %w", err)
+		return clientErrorf(msgMultiSavepoint, err)
 	}
 	session.DB.UnlockRun()
 
@@ -364,7 +354,7 @@ func (p *proxyConnection) safeForwardMultipleCommandsSequential(
 	}
 
 	if err := p.backend.Flush(); err != nil {
-		return fmt.Errorf("falha no flush de múltiplos resultados: %w", err)
+		return clientErrorf(msgFlushMultiResults, err)
 	}
 	log.Printf("[PROXY] Multi-command batch executed")
 	if sendReadyForQuery {
@@ -380,18 +370,18 @@ func (p *proxyConnection) SafeForwardMultipleCommandsToDB(testID string, command
 	const multiCommandSavepointName = "pgrollback_multi_guard"
 	session := p.server.PgRollback.GetSession(testID)
 	if session == nil {
-		return fmt.Errorf("sessão não encontrada para testID: '%s'", testID)
+		return clientErrorf(msgSessionNotFound, testID)
 	}
 	if session.DB == nil {
-		return fmt.Errorf("sessão sem DB para testID: '%s'", testID)
+		return clientErrorf(msgSessionNoDB, testID)
 	}
 	ctx := session.Context()
 	pgConn := session.DB.PgConn()
 	if pgConn == nil {
-		return fmt.Errorf("sessão sem conexão para testID: '%s'", testID)
+		return clientErrorf(msgSessionNoConnection, testID)
 	}
 	if !session.DB.HasActiveTransaction() {
-		return fmt.Errorf("sessão existe mas sem transaction: '%s'", testID)
+		return clientErrorf(msgNoActiveTransaction, testID)
 	}
 
 	// Gui methods are self-contained, safe to call before LockRun.
@@ -454,7 +444,7 @@ func (p *proxyConnection) SafeForwardMultipleCommandsToDB(testID string, command
 	if _, err := dbCall(func() (pgconn.CommandTag, error) {
 		return session.DB.execTxLocked(ctx, "SAVEPOINT "+multiCommandSavepointName)
 	}); err != nil {
-		return fmt.Errorf("criar savepoint para múltiplos comandos: %w", err)
+		return clientErrorf(msgMultiSavepoint, err)
 	}
 
 	rollbackSavepoint := func() {
@@ -498,7 +488,7 @@ func (p *proxyConnection) SafeForwardMultipleCommandsToDB(testID string, command
 			tag, err := rr.Close()
 			if err != nil {
 				rollbackSavepoint()
-				return fmt.Errorf("erro ao fechar result reader: %w", err)
+				return clientErrorf(msgCloseResultReader, err)
 			}
 			lastResultTag = []byte(tag.String())
 		} else {
@@ -508,7 +498,7 @@ func (p *proxyConnection) SafeForwardMultipleCommandsToDB(testID string, command
 			tag, err := rr.Close()
 			if err != nil {
 				rollbackSavepoint()
-				return fmt.Errorf("erro ao fechar result reader: %w", err)
+				return clientErrorf(msgCloseResultReader, err)
 			}
 			lastResultTag = []byte(tag.String())
 		}
@@ -533,7 +523,7 @@ func (p *proxyConnection) SafeForwardMultipleCommandsToDB(testID string, command
 	dbElapsed += time.Since(mrrCloseStart)
 	if mrrCloseErr != nil {
 		rollbackSavepoint()
-		return fmt.Errorf("erro ao processar múltiplos resultados: %w", mrrCloseErr)
+		return clientErrorf(msgMultiResults, mrrCloseErr)
 	}
 
 	// All commands succeeded; release savepoint so changes are kept.
@@ -549,11 +539,11 @@ func (p *proxyConnection) SafeForwardMultipleCommandsToDB(testID string, command
 				return session.DB.execTxLocked(ctx, "ROLLBACK TO SAVEPOINT "+multiCommandSavepointName+"_inside; RELEASE SAVEPOINT "+multiCommandSavepointName+"_inside")
 			})
 			if errRollbackSecondGuard != nil {
-				return fmt.Errorf("erro ao executar ROLLBACK TO SAVEPOINT e RELEASE SAVEPOINT: %w", errRollbackSecondGuard)
+				return clientErrorf(msgMultiRollback, errRollbackSecondGuard)
 			}
 		}
 	} else {
-		return fmt.Errorf("erro ao executar RELEASE SAVEPOINT: %w", secondGuardErr)
+		return clientErrorf(msgMultiRelease, secondGuardErr)
 	}
 
 	// Apply TCL side effects (e.g. ROLLBACK ...; RELEASE ... from handleRollback) so session level stays in sync.
@@ -565,7 +555,7 @@ func (p *proxyConnection) SafeForwardMultipleCommandsToDB(testID string, command
 	}
 
 	if err := p.backend.Flush(); err != nil {
-		return fmt.Errorf("falha no flush de múltiplos resultados: %w", err)
+		return clientErrorf(msgFlushMultiResults, err)
 	}
 
 	log.Printf("[PROXY] Multi-command batch executed")
@@ -575,11 +565,11 @@ func (p *proxyConnection) SafeForwardMultipleCommandsToDB(testID string, command
 	return nil
 }
 
-// ExecuteSelectQuery executa um SELECT e envia os resultados. args são parâmetros (Extended Query); opcional.
-func (p *proxyConnection) ExecuteSelectQuery(testID string, query string, sendReadyForQuery bool, args ...any) error {
+// ExecuteSelectQuery executa um SELECT (Simple Query) e envia os resultados.
+func (p *proxyConnection) ExecuteSelectQuery(testID string, query string, sendReadyForQuery bool) error {
 	session := p.server.PgRollback.GetSession(testID)
 	if session == nil {
-		return fmt.Errorf("sessão não encontrada para testID: %s", testID)
+		return clientErrorf(msgSessionNotFound, testID)
 	}
 	start := time.Now()
 	var dbElapsed time.Duration
@@ -601,9 +591,7 @@ func (p *proxyConnection) ExecuteSelectQuery(testID string, query string, sendRe
 	}
 
 	dbStart := time.Now()
-	// The client reads these rows as text (a simple Query is always text, and the RowDescription
-	// sent here says so), while pgx would ask PostgreSQL for binary.
-	rows, err := session.DB.SafeQuery(session.Context(), query, append([]any{pgx.QueryResultFormats{pgx.TextFormatCode}}, args...)...)
+	rows, err := session.DB.SafeQuery(session.Context(), query)
 	dbElapsed += time.Since(dbStart)
 	if err != nil {
 		return err
@@ -614,7 +602,7 @@ func (p *proxyConnection) ExecuteSelectQuery(testID string, query string, sendRe
 		dbElapsed += time.Since(t0)
 	}()
 
-	dbWait, err := p.SendSelectResultsWithQuery(rows, query)
+	dbWait, err := p.SendSelectResults(rows)
 	dbElapsed += dbWait
 	if err != nil {
 		return err

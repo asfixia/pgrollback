@@ -7,6 +7,8 @@ bin/
 /.idea
 /.opencode
 *.md
+!/README.md
+!/CONTRIBUTING.md
 /.vscode
 opencode.json
 *.log

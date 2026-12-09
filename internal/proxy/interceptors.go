@@ -98,7 +98,7 @@ func (p *PgRollback) InterceptQuery(testID string, query string, connID Connecti
 func (p *PgRollback) interceptPgRollbackCommand(testID string, query string) (string, error) {
 	parts := strings.Fields(query)
 	if len(parts) < 2 {
-		return "", fmt.Errorf("comando pgrollback inválido: %s", query)
+		return "", clientErrorf(msgInvalidCommand, query)
 	}
 
 	action := strings.ToLower(parts[1])
@@ -136,7 +136,7 @@ func (p *PgRollback) interceptPgRollbackCommand(testID string, query string) (st
 		return fmt.Sprintf("SELECT %d AS cleaned", cleaned), nil
 
 	default:
-		return "", fmt.Errorf("ação desconhecida: %s", action)
+		return "", clientErrorf(msgUnknownAction, action)
 	}
 }
 

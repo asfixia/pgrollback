@@ -362,10 +362,11 @@ func commitSavePoint(ctx context.Context, savepoint pgx.Tx) {
 	}
 }
 
-// SafeQuery runs sql inside a guard savepoint. The session stays locked until the returned rows
-// are closed: they keep the shared PostgreSQL connection busy until then, and another client
-// connection of this sandbox using it meanwhile gets "conn busy". Callers must Close the rows.
-func (d *realSessionDB) SafeQuery(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+// SafeQuery runs sql, a client's simple Query, inside a guard savepoint. The session stays locked
+// until the returned rows are closed: they keep the shared PostgreSQL connection busy until then,
+// and another client connection of this sandbox using it meanwhile gets "conn busy". Callers must
+// Close the rows.
+func (d *realSessionDB) SafeQuery(ctx context.Context, sql string) (pgx.Rows, error) {
 	d.Gui.incRunningQueryCount()
 	d.mu.Lock()
 	release := func() {
@@ -375,14 +376,22 @@ func (d *realSessionDB) SafeQuery(ctx context.Context, sql string, args ...any) 
 	savePoint, err := d.tx.Begin(ctx)
 	if err != nil || savePoint == nil {
 		release()
-		return nil, fmt.Errorf("Falha ao iniciar savepoint de guarda: %w, sql: '''%s'''", err, sql)
+		return nil, clientErrorf(msgGuardStart, err, sql)
 	}
-	rows, err := savePoint.Query(ctx, sql, args...)
+	// Sent unchanged as a simple Query, like the client sent it: pgx would check or interpolate $n
+	// itself, and PostgreSQL must be the one to answer (text values, its own errors such as 42P02).
+	results := d.tx.Conn().PgConn().Exec(ctx, sql)
+	var rows pgx.Rows
+	if results.NextResult() {
+		rows = pgx.RowsFromResultReader(d.tx.Conn().TypeMap(), results.ResultReader())
+	} else if err = results.Close(); err == nil {
+		err = clientErrorf(msgNoResult)
+	}
 	errList := []error{}
 	if err != nil {
-		errList = append(errList, fmt.Errorf("Falha ao executar consulta due to: %w", err))
+		errList = append(errList, clientErrorf(msgQueryFailed, err))
 		if rollbackErr := savePoint.Rollback(ctx); rollbackErr != nil {
-			errList = append(errList, fmt.Errorf("Falha no rollback de guarda: %w", rollbackErr))
+			errList = append(errList, clientErrorf(msgGuardRollback, rollbackErr))
 		}
 	} /* else {
 		if commitErr := savePoint.Commit(ctx); commitErr != nil {
@@ -397,6 +406,7 @@ func (d *realSessionDB) SafeQuery(ctx context.Context, sql string, args ...any) 
 	}
 	return &guardedRows{
 		Rows:      rows,
+		results:   results,
 		ctx:       ctx,
 		tx:        d.tx,
 		savePoint: savePoint,
@@ -411,7 +421,7 @@ func (d *realSessionDB) SafeExec(ctx context.Context, sql string, args ...any) (
 	defer d.mu.Unlock()
 	savePoint, execErr := d.tx.Begin(ctx)
 	if execErr != nil {
-		return pgconn.CommandTag{}, fmt.Errorf("Falha ao iniciar savepoint de guarda: %w, pro sql '''%s'''", execErr, sql)
+		return pgconn.CommandTag{}, clientErrorf(msgGuardStart, execErr, sql)
 	}
 	result, execErr := savePoint.Exec(ctx, sql, args...)
 	if execErr != nil {
@@ -430,7 +440,7 @@ func (d *realSessionDB) SafeExec(ctx context.Context, sql string, args ...any) (
 				fmt.Errorf("Safe rollback failed: %w", rbErr),
 			)
 		}
-		return pgconn.CommandTag{}, fmt.Errorf("Falha no commit de guarda: %w, sql: '''%s'''", commitErr, sql)
+		return pgconn.CommandTag{}, clientErrorf(msgGuardRelease, commitErr, sql)
 	}
 	return result, nil
 }
@@ -453,7 +463,7 @@ func (d *realSessionDB) safeExecTCLLocked(ctx context.Context, sql string, args 
 	}
 	savePoint, execErr := d.tx.Begin(ctx)
 	if execErr != nil {
-		return pgconn.CommandTag{}, fmt.Errorf("Falha ao iniciar savepoint de guarda: %w, pro sql '''%s'''", execErr, sql)
+		return pgconn.CommandTag{}, clientErrorf(msgGuardStart, execErr, sql)
 	}
 	result, execErr := savePoint.Exec(ctx, sql, args...)
 	if execErr != nil {
@@ -475,7 +485,7 @@ func (d *realSessionDB) safeExecTCLLocked(ctx context.Context, sql string, args 
 				fmt.Errorf("Safe rollback failed: %w", rbErr),
 			)
 		}
-		return pgconn.CommandTag{}, fmt.Errorf("Falha no commit de guarda: %w, sql: '''%s'''", commitErr, sql)
+		return pgconn.CommandTag{}, clientErrorf(msgGuardRelease, commitErr, sql)
 	}
 	return result, nil
 }

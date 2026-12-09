@@ -150,6 +150,15 @@ func TestStmtReturnsResultSet(t *testing.T) {
 			t.Error("INSERT without RETURNING should not return result set")
 		}
 	})
+	for _, q := range []string{
+		`INSERT INTO t (a) VALUES (1) RETURNING *`,
+		`UPDATE t SET a = 1 RETURNING a + 1`,
+		`DELETE FROM t RETURNING lower(b)`,
+	} {
+		if !StmtReturnsResultSet(firstStmt(t, q)) {
+			t.Errorf("%s should return result set", q)
+		}
+	}
 }
 
 func TestParseDeallocate(t *testing.T) {

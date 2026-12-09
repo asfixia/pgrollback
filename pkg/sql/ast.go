@@ -178,7 +178,17 @@ func StmtReturnsResultSet(stmt *pg_query.Node) bool {
 	if stmt.GetSelectStmt() != nil {
 		return true
 	}
-	return len(GetReturningColumns(stmt)) > 0
+	// Any RETURNING list counts, including * and expressions that GetReturningColumns cannot name.
+	if s := stmt.GetInsertStmt(); s != nil {
+		return len(s.GetReturningList()) > 0
+	}
+	if s := stmt.GetUpdateStmt(); s != nil {
+		return len(s.GetReturningList()) > 0
+	}
+	if s := stmt.GetDeleteStmt(); s != nil {
+		return len(s.GetReturningList()) > 0
+	}
+	return false
 }
 
 // ParseDeallocate returns (name, isAll, true) for a DEALLOCATE statement; otherwise ("", false, false).

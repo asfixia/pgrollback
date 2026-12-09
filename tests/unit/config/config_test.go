@@ -153,7 +153,7 @@ func clearConfigEnvVars(t *testing.T) {
 	for _, k := range []string{
 		"POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_SESSION_TIMEOUT",
 		"PGROLLBACK_LISTEN_HOST", "PGROLLBACK_LISTEN_PORT", "PGROLLBACK_TIMEOUT", "PGROLLBACK_KEEPALIVE_INTERVAL",
-		"PGROLLBACK_LOG_LEVEL", "PGROLLBACK_LOG_FILE",
+		"PGROLLBACK_LANGUAGE", "PGROLLBACK_LOG_LEVEL", "PGROLLBACK_LOG_FILE",
 	} {
 		t.Setenv(k, "")
 	}
@@ -171,6 +171,7 @@ proxy:
   listen_port: 2222
   timeout: 30s
   keepalive_interval: 15s
+  language: en
 logging:
   level: yaml-level
   file: /yaml.log
@@ -200,6 +201,7 @@ func TestLoadConfig_EnvironmentOverridesYAML(t *testing.T) {
 	t.Setenv("PGROLLBACK_LISTEN_PORT", "7654")
 	t.Setenv("PGROLLBACK_TIMEOUT", "99s")
 	t.Setenv("PGROLLBACK_KEEPALIVE_INTERVAL", "77s")
+	t.Setenv("PGROLLBACK_LANGUAGE", "pt")
 	t.Setenv("PGROLLBACK_LOG_LEVEL", "env-level")
 	t.Setenv("PGROLLBACK_LOG_FILE", "/env.log")
 
@@ -238,6 +240,9 @@ func TestLoadConfig_EnvironmentOverridesYAML(t *testing.T) {
 	}
 	if c.Proxy.KeepaliveInterval.Duration != 77*time.Second {
 		t.Errorf("Proxy.KeepaliveInterval = %v, want 77s", c.Proxy.KeepaliveInterval.Duration)
+	}
+	if c.Proxy.Language != "pt" {
+		t.Errorf("Proxy.Language = %q, want pt", c.Proxy.Language)
 	}
 	if c.Logging.Level != "env-level" {
 		t.Errorf("Logging.Level = %q, want env-level", c.Logging.Level)

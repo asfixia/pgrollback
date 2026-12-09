@@ -20,6 +20,7 @@ type pgxQueryer interface {
 
 type guardedRows struct {
 	pgx.Rows
+	results   *pgconn.MultiResultReader // the simple Query behind Rows; nil when Rows came from pgx
 	ctx       context.Context
 	tx        pgxQueryer
 	savePoint pgx.Tx
@@ -37,8 +38,15 @@ func (r *guardedRows) Close() {
 	}
 
 	r.Rows.Close()
+	err := r.Rows.Err()
+	if r.results != nil {
+		// Reads up to ReadyForQuery, which frees the connection.
+		if closeErr := r.results.Close(); err == nil {
+			err = closeErr
+		}
+	}
 
-	if err := r.Rows.Err(); err != nil {
+	if err != nil {
 		if guardErr := r.savePoint.Rollback(r.ctx); guardErr != nil {
 			log.Printf("[PROXY] FATAL: Falha ao reverter savepoint após erro em rows: %v", guardErr)
 		}
@@ -59,14 +67,14 @@ func SafeQuery(
 
 	savePoint, err := tx.tx.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("Falha ao guardar transacao: %w, da sql: querySql: '''%s'''", err, query)
+		return nil, clientErrorf(msgGuardStart, err, query)
 	}
 
 	rows, err := savePoint.Query(ctx, query, args...)
 	if err != nil {
 		savePoint.Rollback(ctx)
 		log.Printf("[PROXY] Erro na execução (revertendo guarda): %v", err)
-		return nil, fmt.Errorf("falha ao executar query: %w", err)
+		return nil, clientErrorf(msgQueryFailed, err)
 	}
 	savePoint.Commit(ctx)
 
