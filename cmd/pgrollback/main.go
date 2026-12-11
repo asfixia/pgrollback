@@ -1,14 +1,13 @@
 package main
 
 import (
-	"fmt"
 	"log"
 	"os"
 
-	"pgrollback/internal/config"
-	"pgrollback/internal/proxy"
-	"pgrollback/internal/tray"
-	"pgrollback/pkg/logger"
+	"github.com/asfixia/pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/internal/proxy"
+	"github.com/asfixia/pgrollback/internal/tray"
+	"github.com/asfixia/pgrollback/pkg/logger"
 )
 
 func main() {
@@ -55,7 +54,7 @@ func main() {
 		log.Fatalf("Failed to start server: %v", err)
 	}
 
-	guiURL := fmt.Sprintf("http://%s:%d/", cfg.Proxy.ListenHost, cfg.Proxy.ListenPort)
+	guiURL := "http://" + cfg.Proxy.LocalAddress() + "/"
 	log.Printf("PgRollback server started on port %d", cfg.Proxy.ListenPort)
 	log.Printf("GUI: %s", guiURL)
 

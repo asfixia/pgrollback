@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"pgrollback/internal/proxy/gui"
+	"github.com/asfixia/pgrollback/internal/proxy/gui"
 )
 
 func TestHistoryLog_SinceFiltersBySessionAndSeq(t *testing.T) {

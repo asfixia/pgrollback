@@ -1,6 +1,6 @@
 package proxy
 
-import "pgrollback/internal/proxy/gui"
+import "github.com/asfixia/pgrollback/internal/proxy/gui"
 
 // SetCachedLockStatus stores the latest known lock status for GUI reads. Called only from live
 // lookups (lock_inspector.go), never from the query hot path.

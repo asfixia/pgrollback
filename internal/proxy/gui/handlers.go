@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/internal/config"
 )
 
 const sseHeartbeatInterval = 15 * time.Second

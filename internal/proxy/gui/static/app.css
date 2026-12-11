@@ -136,8 +136,8 @@ button.link[aria-pressed="true"] { color: var(--text); font-weight: 600; }
   background: var(--panel);
 }
 .detail-title { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
-.detail-id { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.detail-state { color: var(--muted); }
+.detail-id { flex: none; font-weight: 600; font-size: 14px; white-space: nowrap; }
+.detail-state { min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .detail-sub { grid-column: 1; color: var(--muted); font-size: 12px; }
 .detail-actions { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 12px; align-items: center; }
 

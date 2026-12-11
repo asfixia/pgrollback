@@ -4,16 +4,26 @@ Issues and pull requests are welcome. Keep changes small and add a test that fai
 
 ## Build
 
-Go 1.23+ with CGO enabled: the SQL parser ([pg_query_go](https://github.com/pganalyze/pg_query_go)) and the tray icon are C code.
+Go 1.23+ with CGO enabled: the SQL parser ([pg_query_go](https://github.com/pganalyze/pg_query_go)) and the tray icon are C code. The build tag `notray` compiles the tray icon out; the binary then needs no display and stops on SIGINT/SIGTERM. The proxy listens on port 5433 by default (5432 is PostgreSQL's).
 
 **Linux**
 
 ```bash
-sudo apt-get install -y gcc libayatana-appindicator3-dev
-make build                     # -> bin/pgrollback
+sudo apt-get install -y gcc
+make build                     # -> bin/pgrollback, with -tags notray
+# tray icon on a Linux desktop:
+sudo apt-get install -y libayatana-appindicator3-dev && make build TAGS=
 ```
 
 No Go on the host? `.github/scripts/ci-build-local.sh` (or `.ps1` on Windows) builds the Linux binary in a `golang` Docker container.
+
+**Docker**
+
+```bash
+docker build -t pgrollback .   # or: make docker
+```
+
+The image listens on `0.0.0.0:5433` (proxy, GUI and HTTP API), takes the backend from `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, and an optional config file path as its first argument.
 
 **Windows** (64-bit MinGW, e.g. MSYS2 `pacman -S mingw-w64-x86_64-gcc`, with `mingw64\bin` on `PATH`)
 
@@ -30,20 +40,14 @@ go build -ldflags "-H windowsgui" -o bin\pgrollback.exe .\cmd\pgrollback
 
 ## Test
 
-| Suite | Command | Needs PostgreSQL |
-|---|---|---|
-| Unit | `go test ./...` | No (a few tests in `tests/unit/proxy` skip without one) |
-| Integration | `go test ./test/integration/... -tags=integration` | Yes, 14+ |
+| Suite | Command |
+|---|---|
+| Unit | `go test ./...` (Linux without the appindicator library: `-tags notray`) |
+| Integration | `go test ./test/integration/... -tags=integration` (Linux: `-tags=integration,notray`) |
 
-The integration tests start their own proxy in `TestMain`. They read the config from `PGROLLBACK_CONFIG`, or from `config/pgrollback.yaml` if that is unset. The file is git-ignored; the *Create config file for CI* step in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) shows a working one. The `test` block of that file (`schema`, timeouts) is read only by the tests. `PGROLLBACK_USE_EXTERNAL_SERVER=1` makes them use a proxy you already started (handy with a debugger attached).
+Tests that need PostgreSQL never use a server you have: each test package starts its own throwaway `postgres:16` container in `TestMain` (`testutil.StartTestPostgres`, Docker CLI, free local port), points the proxy at it and removes it at the end. `config/pgrollback.yaml` and the `POSTGRES_*`, `PGROLLBACK_*` and `PG*` variables are ignored there. Without Docker those tests skip and say why. CI runs the same way.
 
 Run one test: `go test ./test/integration/... -tags=integration -run TestIsolationBetweenTestIDs -v`.
-
-A throwaway server for the integration tests:
-
-```bash
-docker run --rm -d --name pgrollback-it -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16
-```
 
 ## Where things are
 
@@ -58,4 +62,4 @@ docker run --rm -d --name pgrollback-it -p 5432:5432 -e POSTGRES_PASSWORD=postgr
 
 ## Releases
 
-Pushing a tag runs [CI](.github/workflows/ci.yml). It tests, builds `pgrollback-<tag>-linux-amd64` and `pgrollback-<tag>-windows-amd64.exe`, and publishes them with a sample `pgrollback.yaml` as a GitHub release.
+Pushing a tag runs [CI](.github/workflows/ci.yml). It tests, builds `pgrollback-<tag>-linux-amd64` and `pgrollback-<tag>-windows-amd64.exe`, and publishes them with a sample `pgrollback.yaml` as a GitHub release. The Linux binary is built with `-tags notray`. It also pushes the Docker image to `ghcr.io/asfixia/pgrollback` as `<tag>` and `latest`.

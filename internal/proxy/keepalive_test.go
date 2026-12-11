@@ -4,17 +4,11 @@ import (
 	"context"
 	"testing"
 	"time"
-
-	"pgrollback/internal/config"
-	"pgrollback/internal/testutil"
 )
 
 func newPgRollbackWithTimeouts(t *testing.T, sessionTimeout, keepalive time.Duration) *PgRollback {
 	t.Helper()
-	cfg, err := config.LoadConfig(testutil.ConfigPath())
-	if err != nil {
-		t.Skipf("config not available: %v", err)
-	}
+	cfg := testConfig(t)
 	return NewPgRollback(cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database, cfg.Postgres.User, cfg.Postgres.Password,
 		cfg.Proxy.Timeout, sessionTimeout, keepalive)
 }

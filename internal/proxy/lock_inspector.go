@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"pgrollback/internal/proxy/gui"
+	"github.com/asfixia/pgrollback/internal/proxy/gui"
 )
 
 const lockInspectorAppName = "pgrollback-lock-inspector"

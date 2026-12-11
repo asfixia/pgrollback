@@ -4,8 +4,8 @@ import (
 	"regexp"
 	"slices"
 
-	"pgrollback/internal/config"
-	"pgrollback/pkg/protocol"
+	"github.com/asfixia/pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/pkg/protocol"
 )
 
 // sandboxForStartup returns the sandbox (testID) and display name of a new connection: the

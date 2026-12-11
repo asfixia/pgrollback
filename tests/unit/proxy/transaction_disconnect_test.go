@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"pgrollback/internal/testutil"
+	"github.com/asfixia/pgrollback/internal/testutil"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // Driver for database/sql
 )
@@ -15,7 +15,7 @@ import (
 // are rolled back when the client disconnects, while the base transaction used by pgrollback
 // remains active and unchanged.
 //
-// Verbose proxy logs ([PROXY-ML], etc.): run with go test -v, or set PGROLLBACK_LOG_LEVEL=debug / GO_TEST_VERBOSE=1.
+// Verbose proxy logs ([PROXY-ML], etc.): run with go test -v or GO_TEST_VERBOSE=1.
 func TestUserTransactionRolledBackOnDisconnect(t *testing.T) {
 	testID := "test_tx_disconnect"
 

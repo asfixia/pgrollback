@@ -5,7 +5,7 @@ import (
 	"log"
 	"os"
 
-	"pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/internal/config"
 )
 
 // InitFromConfig inicializa o logger padrão a partir da configuração

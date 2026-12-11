@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"pgrollback/internal/proxy"
-	"pgrollback/internal/testutil"
+	"github.com/asfixia/pgrollback/internal/proxy"
+	"github.com/asfixia/pgrollback/internal/testutil"
 )
 
 // createTable cria uma tabela usando ExecuteWithLock e falha o teste se houver erro.

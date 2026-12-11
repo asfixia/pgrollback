@@ -1,4 +1,4 @@
-module pgrollback
+module github.com/asfixia/pgrollback
 
 go 1.23
 

@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"pgrollback/internal/config"
-	"pgrollback/internal/proxy"
+	"github.com/asfixia/pgrollback/internal/proxy"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // Driver para database/sql
 )
@@ -23,15 +22,8 @@ const (
 // usando a biblioteca padrão database/sql com driver pgx
 // Este teste verifica se o PostgreSQL está acessível e se a biblioteca funciona corretamente
 func TestPostgreSQLConnection(t *testing.T) {
-	// Carrega configuração do pgrollback.yaml
-	configPath := GetConfigPath()
-	cfg, err := config.LoadConfig(configPath)
-	if err != nil {
-		t.Skipf("Skipping test - failed to load config: %v", err)
-		return
-	}
+	cfg := getConfigForProxyTest(t)
 
-	// Constrói DSN usando configurações do pgrollback.yaml
 	dsn := buildDSN(
 		cfg.Postgres.Host,
 		cfg.Postgres.Port,
@@ -60,7 +52,7 @@ func TestPostgreSQLConnection(t *testing.T) {
 		t.Fatalf("Failed to ping PostgreSQL database: %v\n"+
 			"This test verifies that:\n"+
 			"1. PostgreSQL is running and accessible\n"+
-			"2. The connection parameters in pgrollback.yaml are correct\n"+
+			"2. The throwaway test database accepts the connection parameters\n"+
 			"3. The pgx library can connect to PostgreSQL\n"+
 			"\nConfig used:\n"+
 			"  Host: %s\n"+
@@ -97,12 +89,7 @@ func TestPostgreSQLConnection(t *testing.T) {
 // TestPostgreSQLConnectionWithApplicationName testa conexão com application_name específico
 // Isso verifica se o pgrollback pode usar application_name ao conectar ao PostgreSQL
 func TestPostgreSQLConnectionWithApplicationName(t *testing.T) {
-	configPath := GetConfigPath()
-	cfg, err := config.LoadConfig(configPath)
-	if err != nil {
-		t.Skipf("Skipping test - failed to load config: %v", err)
-		return
-	}
+	cfg := getConfigForProxyTest(t)
 
 	// Constrói DSN com application_name
 	dsn := buildDSN(
@@ -148,12 +135,7 @@ func TestPostgreSQLConnectionWithApplicationName(t *testing.T) {
 // (via GetOrCreateSession), the backend startup cache is filled with ParameterStatus messages
 // from the server so pgrollback can replay them to clients instead of hardcoded values.
 func TestBackendStartupCacheFromPostgreSQL(t *testing.T) {
-	configPath := GetConfigPath()
-	cfg, err := config.LoadConfig(configPath)
-	if err != nil {
-		t.Skipf("Skipping test - failed to load config: %v", err)
-		return
-	}
+	cfg := getConfigForProxyTest(t)
 
 	pgrollback := proxy.NewPgRollback(
 		cfg.Postgres.Host,
@@ -173,7 +155,7 @@ func TestBackendStartupCacheFromPostgreSQL(t *testing.T) {
 
 	// Connect to real PostgreSQL (creates session and fills cache)
 	testID := "pgrollback_backend_startup_cache_test"
-	_, err = pgrollback.GetOrCreateSession(testID)
+	_, err := pgrollback.GetOrCreateSession(testID)
 	if err != nil {
 		t.Skipf("Skipping test - PostgreSQL not available: %v", err)
 		return
@@ -248,12 +230,7 @@ func runSessionQueryOne(t *testing.T, session *proxy.TestSession, ctx context.Co
 // TestPostgreSQLConnectionLifecycle runs a full connection lifecycle: first connection with queries,
 // disconnect and reconnect, then two clients (sessions) using the backend simultaneously.
 func TestPostgreSQLConnectionLifecycle(t *testing.T) {
-	configPath := GetConfigPath()
-	cfg, err := config.LoadConfig(configPath)
-	if err != nil {
-		t.Skipf("Skipping test - failed to load config: %v", err)
-		return
-	}
+	cfg := getConfigForProxyTest(t)
 
 	pgrollback := proxy.NewPgRollback(
 		cfg.Postgres.Host,
@@ -395,12 +372,7 @@ func TestPostgreSQLConnectionLifecycle(t *testing.T) {
 // "Disconnect All") closes the underlying PostgreSQL connections so that no backend connection
 // remains with the application_name for those testIDs.
 func TestDisconnectAllRemovesBackendConnections(t *testing.T) {
-	configPath := GetConfigPath()
-	cfg, err := config.LoadConfig(configPath)
-	if err != nil {
-		t.Skipf("Skipping test - failed to load config: %v", err)
-		return
-	}
+	cfg := getConfigForProxyTest(t)
 
 	pgrollback := proxy.NewPgRollback(
 		cfg.Postgres.Host,
@@ -417,7 +389,7 @@ func TestDisconnectAllRemovesBackendConnections(t *testing.T) {
 	testIDA := "disconnect_all_clientA"
 	testIDB := "disconnect_all_clientB"
 
-	_, err = pgrollback.GetOrCreateSession(testIDA)
+	_, err := pgrollback.GetOrCreateSession(testIDA)
 	if err != nil {
 		t.Skipf("Skipping test - PostgreSQL not available: %v", err)
 		return

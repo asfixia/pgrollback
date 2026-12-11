@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"pgrollback/internal/proxy/gui"
+	"github.com/asfixia/pgrollback/internal/proxy/gui"
 )
 
 // sessionProviderAdapter adapts *Server to gui.SessionProvider so the GUI package does not import proxy.

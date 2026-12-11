@@ -5,130 +5,27 @@ import (
 	"database/sql"
 	"fmt"
 	"net"
-	"os"
 	"strconv"
 	"testing"
 	"time"
 
-	"pgrollback/internal/config"
-	"pgrollback/internal/proxy"
-	"pgrollback/internal/testutil"
-	"pgrollback/pkg/logger"
-	sqlpkg "pgrollback/pkg/sql"
+	"github.com/asfixia/pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/internal/proxy"
+	"github.com/asfixia/pgrollback/internal/testutil"
+	sqlpkg "github.com/asfixia/pgrollback/pkg/sql"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// proxyTestServer is the shared proxy server started by TestMain for tests that connect without starting their own server.
-// When PGPTEST_USE_EXTERNAL_SERVER=1, this is nil and tests assume a server is already running (e.g. for debugging).
-var proxyTestServer *proxy.Server
-
-// TestMain starts one proxy server for the package (unless PGPTEST_USE_EXTERNAL_SERVER is set), then runs tests.
-// Tests use connectToRunningProxy(t, testID) to connect to this server instead of starting their own.
-func TestMain(m *testing.M) {
-	cfg, err := config.LoadConfig(testutil.ConfigPath())
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "proxy test: failed to load config: %v\n", err)
-		os.Exit(1)
-	}
-	if err := logger.InitFromConfig(cfg); err != nil {
-		fmt.Fprintf(os.Stderr, "proxy test: logger init: %v\n", err)
-	}
-	// With go test -v (or GO_TEST_VERBOSE=1), enable DEBUG so pkg/logger lines print
-	// (e.g. [PROXY-ML] in message_loop.go). Otherwise level comes from config / PGROLLBACK_LOG_LEVEL.
-	if testutil.IsTestVerbose() {
-		logger.SetDefaultLevel(logger.DEBUG)
-	}
-
-	useExternal := os.Getenv("PGROLLBACK_USE_EXTERNAL_SERVER") == "1" || os.Getenv("PGROLLBACK_USE_EXTERNAL_SERVER") == "true"
-	if useExternal {
-		code := m.Run()
-		os.Exit(code)
-	}
-	// Use port 0 so the OS assigns a free port (avoids "port already in use" when multiple test runs overlap)
-	proxyTestServer = proxy.NewServer(
-		cfg.Postgres.Host,
-		cfg.Postgres.Port,
-		cfg.Postgres.Database,
-		cfg.Postgres.User,
-		cfg.Postgres.Password,
-		cfg.Proxy.Timeout,
-		cfg.Postgres.SessionTimeout.Duration,
-		0,
-		cfg.Proxy.ListenHost,
-		0,
-		false,
-	)
-	if err := proxyTestServer.StartError(); err != nil {
-		fmt.Fprintf(os.Stderr, "proxy test: failed to start server: %v\n", err)
-		os.Exit(1)
-	}
-	// Wait until the proxy is accepting connections (avoids connection refused in first tests)
-	for i := 0; i < 50; i++ {
-		if isPortInUse(proxyTestServer.ListenHost(), proxyTestServer.ListenPort()) {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	time.Sleep(100 * time.Millisecond)
-	code := m.Run()
-	proxyTestServer.Stop()
-	time.Sleep(200 * time.Millisecond)
-	os.Exit(code)
-}
-
-// getConfigForProxyTest loads config for proxy tests. Skips the test if config cannot be loaded.
+// getConfigForProxyTest loads the config of the throwaway test database. Skips the test if there is none.
 func getConfigForProxyTest(t *testing.T) *config.Config {
 	t.Helper()
-	cfg, err := config.LoadConfig(testutil.ConfigPath())
+	configPath := testutil.RequireTestConfigFile(t)
+	cfg, err := config.LoadConfig(configPath)
 	if err != nil {
-		t.Skipf("Skipping - failed to load config: %v", err)
-		return nil
+		t.Fatalf("Failed to load test config %s: %v", configPath, err)
 	}
 	return cfg
-}
-
-// connectToRunningProxyWithAppName connects to the shared proxy server (started in TestMain) with the given application_name.
-// Use this when the test needs a specific application_name (e.g. empty for pgAdmin-style tests).
-func connectToRunningProxyWithAppName(t *testing.T, applicationName string) *sql.DB {
-	t.Helper()
-	cfg := getConfigForProxyTest(t)
-	if cfg == nil {
-		return nil
-	}
-	if proxyTestServer == nil {
-		t.Fatalf("No shared proxy server (PGROLLBACK_USE_EXTERNAL_SERVER mode must use openDBToProxy with explicit host/port)")
-		return nil
-	}
-	dsn := buildDSN(proxyTestServer.ListenHost(), proxyTestServer.ListenPort(), cfg.Postgres.Database, cfg.Postgres.User, cfg.Postgres.Password, applicationName)
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("Failed to open connection to proxy: %v", err)
-	}
-	pingWithTimeout(t, db, 5*time.Second)
-	return db
-}
-
-// connectToRunningProxy connects to the shared proxy server with application_name = "pgrollback_"+testID.
-// Use this for tests that run against the server started in TestMain (like integration tests).
-func connectToRunningProxy(t *testing.T, testID string) *sql.DB {
-	return connectToRunningProxyWithAppName(t, "pgrollback_"+testID)
-}
-
-// proxyHostPort returns the host and port of the shared proxy server, or from cfg when using PGPTEST_USE_EXTERNAL_SERVER.
-func proxyHostPort(cfg *config.Config) (host string, port int) {
-	if proxyTestServer != nil {
-		return proxyTestServer.ListenHost(), proxyTestServer.ListenPort()
-	}
-	host = cfg.Proxy.ListenHost
-	if host == "" || host == "localhost" {
-		host = "127.0.0.1"
-	}
-	port = cfg.Proxy.ListenPort
-	if port <= 0 {
-		port = proxy.DefaultListenPort
-	}
-	return host, port
 }
 
 // openDBToProxy opens a database connection to the proxy at host:port with the given applicationName.
@@ -288,7 +185,10 @@ func connectToProxyForTestWithAppNameAndServer(t *testing.T, applicationName str
 	return db, ctx, proxyServer, cleanup
 }
 
-func newPgRollbackFromConfig() *proxy.PgRollback {
+// newPgRollbackFromConfig creates a PgRollback for the throwaway test database, skipping t when there is none.
+func newPgRollbackFromConfig(t *testing.T) *proxy.PgRollback {
+	t.Helper()
+	testutil.RequireTestConfigFile(t)
 	return proxy.NewPgRollbackFromConfigForTesting()
 }
 
@@ -341,12 +241,6 @@ func coalesce(value string, defaultValue string) string {
 		return defaultValue
 	}
 	return value
-}
-
-// GetConfigPath returns the config file path (unified via testutil). Kept for backward compatibility
-// so tests/unit/config and other packages that import tstproxy can keep using GetConfigPath().
-func GetConfigPath() string {
-	return testutil.ConfigPath()
 }
 
 func isPortInUse(host string, port int) bool {

@@ -1,0 +1,43 @@
+name: Example (Playwright todo)
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  playwright-todo:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/playwright-todo
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: examples/playwright-todo/package-lock.json
+
+      - name: Start db, pgrollback and app
+        run: docker compose up -d --build --wait --wait-timeout 180
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+
+      - name: Run the tests
+        run: npm test
+
+      - name: Run them again (nothing to reset in between)
+        run: npm test
+
+      - name: The real database still holds only the seed rows
+        run: npm run check-db
+
+      - name: Logs
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop
+        if: always()
+        run: docker compose down -v

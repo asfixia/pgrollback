@@ -6,41 +6,57 @@ import (
 	"testing"
 	"time"
 
-	"pgrollback/internal/config"
-	"pgrollback/internal/testutil"
-	tstproxy "pgrollback/tests/unit/proxy"
+	"github.com/asfixia/pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/internal/testutil"
 )
 
-func TestLoadConfig_FromFile(t *testing.T) {
-	// Testa carregamento de arquivo específico (path unificado via testutil)
-	configPath := testutil.ConfigPath()
-	if testutil.ProjectRoot() == "" {
-		t.Skip("Could not find project root (go.mod not found)")
-	}
+// minimalConfigYAML is a complete config file, so tests never read the developer's config/pgrollback.yaml.
+const minimalConfigYAML = `postgres:
+  host: localhost
+  port: 5432
+  database: test
+  user: postgres
+  password: ""
+  session_timeout: 300s
+proxy:
+  listen_host: localhost
+  listen_port: 15433
+  timeout: 60s
+  keepalive_interval: 60s
+logging:
+  level: info
+  file: ""
+test:
+  schema: public
+  context_timeout: 10s
+  query_timeout: 5s
+  ping_timeout: 3s
+`
 
-	// Verifica se arquivo existe antes de testar
-	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		t.Skipf("Config file %s does not exist, skipping test", configPath)
+// writeConfigFile writes minimalConfigYAML to dir/pgrollback.yaml and returns its path.
+func writeConfigFile(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "pgrollback.yaml")
+	if err := os.WriteFile(path, []byte(minimalConfigYAML), 0644); err != nil {
+		t.Fatalf("write config: %v", err)
 	}
+	return path
+}
+
+func TestLoadConfig_FromFile(t *testing.T) {
+	configPath := writeConfigFile(t, t.TempDir())
+	clearConfigEnvVars(t)
 
 	cfg, err := config.LoadConfig(configPath)
-
 	if err != nil {
 		t.Fatalf("config.LoadConfig(%q) error = %v, want nil", configPath, err)
 	}
-
-	if cfg == nil {
-		t.Fatal("config.LoadConfig() returned nil config")
+	if cfg.Postgres.Host != "localhost" || cfg.Postgres.Database != "test" || cfg.Proxy.ListenPort != 15433 {
+		t.Errorf("values not loaded from file: host=%s database=%s listen_port=%d",
+			cfg.Postgres.Host, cfg.Postgres.Database, cfg.Proxy.ListenPort)
 	}
-
-	// Verifica se os valores do arquivo foram carregados
-	if cfg.Postgres.Host == "" {
-		t.Error("Postgres.Host should not be empty")
-	}
-
-	// Se o arquivo tem valores específicos, verifica
-	if cfg.Postgres.Host != "localhost" && cfg.Postgres.Host != "pgdev" {
-		t.Logf("Postgres.Host = %s (loaded from file)", cfg.Postgres.Host)
+	if cfg.Test.Schema != "public" {
+		t.Errorf("Test.Schema = %q, want public", cfg.Test.Schema)
 	}
 }
 
@@ -123,26 +139,14 @@ func TestLoadConfigInternally(t *testing.T) {
 
 func TestLoadConfig_FromEnvVar(t *testing.T) {
 	// Testa se variável de ambiente PGROLLBACK_CONFIG funciona
-	originalEnv := os.Getenv("PGROLLBACK_CONFIG")
-	defer func() {
-		if originalEnv != "" {
-			os.Setenv("PGROLLBACK_CONFIG", originalEnv)
-		} else {
-			os.Unsetenv("PGROLLBACK_CONFIG")
-		}
-	}()
+	configPath := writeConfigFile(t, t.TempDir())
+	t.Setenv("PGROLLBACK_CONFIG", configPath)
 
-	// Define variável de ambiente apontando para o arquivo de config
-	configPath := "config/pgrollback.yaml"
-	os.Setenv("PGROLLBACK_CONFIG", configPath)
-
-	cfg, err := config.LoadConfig(tstproxy.GetConfigPath())
-	if err != nil {
-		t.Fatalf("config.LoadConfig() with PGROLLBACK_CONFIG error = %v", err)
+	if got := testutil.ConfigPath(); got != configPath {
+		t.Fatalf("testutil.ConfigPath() = %q, want %q from PGROLLBACK_CONFIG", got, configPath)
 	}
-
-	if cfg == nil {
-		t.Fatal("config.LoadConfig() returned nil config")
+	if _, err := config.LoadConfig(testutil.ConfigPath()); err != nil {
+		t.Fatalf("config.LoadConfig() with PGROLLBACK_CONFIG error = %v", err)
 	}
 }
 
@@ -292,38 +296,19 @@ func TestLoadConfig_PartialEnvYAMLPrecedence(t *testing.T) {
 	}
 }
 
-func TestLoadConfig_ValidYAML(t *testing.T) {
-	// Testa se arquivo YAML válido é parseado corretamente (pgrollback.yaml, não transient)
-	projectRoot := testutil.ProjectRoot()
-	if projectRoot == "" {
-		t.Skip("Could not find project root (go.mod not found)")
+func TestLoadConfig_DefaultListenPort(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pgrollback.yaml")
+	if err := os.WriteFile(path, []byte("postgres:\n  host: h\n"), 0644); err != nil {
+		t.Fatal(err)
 	}
-	configPath := filepath.Join(projectRoot, "config", "pgrollback.yaml")
+	clearConfigEnvVars(t)
 
-	// Verifica se arquivo existe
-	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		t.Skipf("Config file %s does not exist, skipping test", configPath)
-	}
-
-	cfg, err := config.LoadConfig(configPath)
+	c, err := config.LoadConfig(path)
 	if err != nil {
-		t.Fatalf("LoadConfig() error = %v", err)
+		t.Fatalf("LoadConfig: %v", err)
 	}
-
-	// Verifica estrutura básica
-	if cfg.Postgres.Host == "" {
-		t.Error("Postgres.Host should not be empty")
-	}
-	if cfg.Proxy.ListenPort == 0 {
-		t.Error("Proxy.ListenPort should not be zero")
-	}
-	if cfg.Test.Schema == "" {
-		t.Error("Test.Schema should not be empty")
-	}
-
-	// Verifica se valores foram carregados do arquivo (não são apenas padrões)
-	if cfg.Postgres.Host == "localhost" && cfg.Postgres.Port == 5432 {
-		t.Log("Using default values (file may have same values as defaults)")
+	if c.Proxy.ListenPort != 5433 {
+		t.Errorf("Proxy.ListenPort = %d, want 5433 (5432 is PostgreSQL's)", c.Proxy.ListenPort)
 	}
 }
 
@@ -360,35 +345,14 @@ func TestLoadConfig_FileNotFound_ExplicitPath(t *testing.T) {
 }
 
 func TestLoadConfig_ProjectRootDetection(t *testing.T) {
-	// Testa se consegue encontrar arquivo relativo à raiz do projeto (path unificado)
-	if testutil.ProjectRoot() == "" {
+	// A relative PGROLLBACK_CONFIG is resolved against the project root (directory with go.mod)
+	root := testutil.ProjectRoot()
+	if root == "" {
 		t.Skip("Could not find project root (go.mod not found)")
 	}
-	configPath := testutil.ConfigPath()
-
-	// Verifica se arquivo existe
-	if _, statErr := os.Stat(configPath); statErr == nil {
-		// Usa caminho relativo (deve funcionar se executado da raiz)
-		relPath := "config/pgrollback.yaml"
-		cfg, err := config.LoadConfig(relPath)
-
-		// Se executado da raiz, deve funcionar
-		// Se executado de subdiretório, pode falhar (comportamento esperado)
-		if err == nil && cfg != nil {
-			t.Logf("Successfully loaded config from relative path: %s", relPath)
-		} else {
-			t.Logf("Relative path failed (expected if not run from root), trying absolute: %v", err)
-			// Tenta com caminho absoluto
-			cfg, err = config.LoadConfig(configPath)
-			if err != nil {
-				t.Fatalf("config.LoadConfig() with absolute path error = %v", err)
-			}
-			if cfg == nil {
-				t.Fatal("config.LoadConfig() returned nil config")
-			}
-		}
-	} else {
-		t.Skipf("Config file %s does not exist, skipping test", configPath)
+	t.Setenv("PGROLLBACK_CONFIG", filepath.Join("config", "other.yaml"))
+	if got, want := testutil.ConfigPath(), filepath.Join(root, "config", "other.yaml"); got != want {
+		t.Errorf("testutil.ConfigPath() = %q, want %q", got, want)
 	}
 }
 
@@ -399,30 +363,8 @@ func TestLoadConfigByCommandLine(t *testing.T) {
 	if err := os.MkdirAll(configDir, 0755); err != nil {
 		t.Fatalf("mkdir config: %v", err)
 	}
-	minimalYAML := []byte(`postgres:
-  host: localhost
-  port: 5432
-  database: test
-  user: postgres
-  password: ""
-  session_timeout: 300s
-proxy:
-  listen_host: localhost
-  listen_port: 15433
-  timeout: 60s
-  keepalive_interval: 60s
-logging:
-  level: info
-  file: ""
-test:
-  schema: public
-  context_timeout: 10s
-  query_timeout: 5s
-  ping_timeout: 3s
-`)
-	if err := os.WriteFile(filepath.Join(configDir, "pgrollback.yaml"), minimalYAML, 0644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	writeConfigFile(t, configDir)
+	t.Setenv("PGROLLBACK_CONFIG", "")
 
 	// Muda para o diretório temporário
 	oldDir, _ := os.Getwd()
@@ -437,10 +379,10 @@ test:
 	}
 
 	// Testa com busca automática (deve usar valores padrão)
-	t.Logf("Root Config path: %v", tstproxy.GetConfigPath())
-	cfg, err = config.LoadConfig(tstproxy.GetConfigPath())
+	t.Logf("Root Config path: %v", testutil.ConfigPath())
+	cfg, err = config.LoadConfig(testutil.ConfigPath())
 	if err != nil {
-		t.Fatalf("config.LoadConfig(\"\") error = %v, want nil, root considered: %v", err, tstproxy.GetConfigPath())
+		t.Fatalf("config.LoadConfig(\"\") error = %v, want nil, root considered: %v", err, testutil.ConfigPath())
 	}
 
 	// Verifica apenas que os valores padrão foram aplicados (não são vazios/nulos)
@@ -467,5 +409,24 @@ test:
 	}
 	if cfg.Test.Schema == "" {
 		t.Error("Test.Schema should not be empty")
+	}
+}
+
+func TestProxyLocalAddress(t *testing.T) {
+	cases := map[string]string{
+		"0.0.0.0":     "127.0.0.1:5433",
+		"::":          "[::1]:5433",
+		"[::]":        "[::1]:5433",
+		"":            "localhost:5433",
+		"localhost":   "localhost:5433",
+		"127.0.0.1":   "127.0.0.1:5433",
+		"::1":         "[::1]:5433",
+		"192.168.0.5": "192.168.0.5:5433",
+	}
+	for listenHost, want := range cases {
+		got := config.ProxyConfig{ListenHost: listenHost, ListenPort: 5433}.LocalAddress()
+		if got != want {
+			t.Errorf("LocalAddress() with listen_host %q = %q, want %q", listenHost, got, want)
+		}
 	}
 }

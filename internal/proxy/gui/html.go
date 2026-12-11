@@ -4,7 +4,7 @@ import (
 	_ "embed"
 	"strings"
 
-	"pgrollback/internal/tray"
+	"github.com/asfixia/pgrollback/internal/tray"
 )
 
 const apiBasePlaceholder = "__API_BASE__"

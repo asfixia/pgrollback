@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"pgrollback/internal/testutil"
+	"github.com/asfixia/pgrollback/internal/testutil"
 
 	"gopkg.in/yaml.v3"
 )
@@ -102,6 +103,21 @@ type ProxyConfig struct {
 	Timeout           time.Duration `yaml:"timeout" json:"timeout"`
 	KeepaliveInterval Duration      `yaml:"keepalive_interval" json:"keepalive_interval"` // Intervalo de ping para manter conexão viva (ex.: em debugging)
 	Language          string        `yaml:"language" json:"language"`                     // Errors the proxy itself sends to clients: "en" or "pt"
+}
+
+// LocalAddress is "host:port" for reaching the proxy from this machine. A listen_host of 0.0.0.0 or ::
+// means "every interface": it can be bound but not connected to by a browser, so it maps to the loopback.
+func (p ProxyConfig) LocalAddress() string {
+	host := strings.Trim(strings.TrimSpace(p.ListenHost), "[]")
+	switch host {
+	case "", "localhost":
+		host = "localhost"
+	case "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	return net.JoinHostPort(host, strconv.Itoa(p.ListenPort))
 }
 
 type LoggingConfig struct {
@@ -196,7 +212,7 @@ func LoadConfigWithPath(configPath string) (*LoadConfigResult, error) {
 		},
 		Proxy: ProxyConfig{
 			ListenHost:        "localhost",
-			ListenPort:        5432,
+			ListenPort:        DefaultListenPort,
 			Timeout:           3600 * time.Second,
 			KeepaliveInterval: Duration{Duration: 60 * time.Second},
 			Language:          "en",
@@ -374,6 +390,9 @@ func validateConfig(config *Config) error {
 	}
 	return validateSandboxGroups(config.SandboxGroups)
 }
+
+// DefaultListenPort is one above PostgreSQL's 5432, so the proxy can run beside the database it fronts.
+const DefaultListenPort = 5433
 
 // PasswordMask is the value returned for password in config API responses and in masked connection strings.
 const PasswordMask = "******"

@@ -15,29 +15,8 @@ on:
 jobs:
   test:
     name: Run Go tests
+    # The tests start their own throwaway postgres:16 container (Docker is preinstalled on ubuntu-latest).
     runs-on: ubuntu-latest
-
-    services:
-      postgres:
-        image: postgres:15
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: postgres
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-
-    env:
-      POSTGRES_HOST: localhost
-      POSTGRES_PORT: 5432
-      POSTGRES_USER: postgres
-      PGPASSWORD: postgres
-      PGROLLBACK_CONFIG: config/pgrollback.yaml
 
     steps:
       - name: Checkout repository
@@ -52,40 +31,11 @@ jobs:
       - name: Print Go version
         run: go version
 
-      - name: Install systray dependency (Linux)
-        run: sudo apt-get update -y && sudo apt-get install -y libayatana-appindicator3-dev
-
-      - name: Create config file for CI
-        run: |
-          mkdir -p config
-          cat > config/pgrollback.yaml << 'EOF'
-          postgres:
-            host: localhost
-            port: 5432
-            database: postgres
-            user: postgres
-            password: postgres
-            session_timeout: 900s
-          proxy:
-            listen_host: localhost
-            listen_port: 5433
-            timeout: 60s
-            keepalive_interval: 300s
-          logging:
-            level: info
-            file: ""
-          test:
-            schema: public
-            context_timeout: 10s
-            query_timeout: 5s
-            ping_timeout: 3s
-          EOF
-
       - name: Run unit tests
-        run: go test ./...
+        run: go test -tags notray ./...
 
       - name: Run integration tests
-        run: go test ./test/integration/... -tags=integration
+        run: go test ./test/integration/... -tags=integration,notray
 
   build-windows:
     name: Build pgrollback (Windows)
@@ -168,17 +118,47 @@ jobs:
           go-version: "1.23"
           cache: true
 
-      - name: Install systray dependency (Linux)
-        run: sudo apt-get update -y && sudo apt-get install -y libayatana-appindicator3-dev
-
       - name: Build pgrollback
-        run: go build -o bin/pgrollback ./cmd/pgrollback
+        run: go build -tags notray -o bin/pgrollback ./cmd/pgrollback
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@v4
         with:
           name: pgrollback-linux-amd64
           path: bin/pgrollback
+
+  docker:
+    name: Build and push Docker image
+    runs-on: ubuntu-latest
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/asfixia/pgrollback:${{ github.ref_name }}
+            ghcr.io/asfixia/pgrollback:latest
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
 
   release:
     name: Create Release and upload binaries

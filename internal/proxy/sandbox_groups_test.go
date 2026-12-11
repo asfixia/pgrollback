@@ -3,7 +3,7 @@ package proxy
 import (
 	"testing"
 
-	"pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/internal/config"
 )
 
 func withSandboxGroups(t *testing.T, groups []config.SandboxGroup) {

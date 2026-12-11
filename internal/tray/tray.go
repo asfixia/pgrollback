@@ -1,3 +1,5 @@
+//go:build !notray
+
 package tray
 
 import (
@@ -5,9 +7,11 @@ import (
 	"net/http"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/asfixia/pgrollback/internal/config"
 	"github.com/getlantern/systray"
 )
 
@@ -67,7 +71,7 @@ func proxyAddressFromGUIURL(guiURL string) string {
 		s = s[:j]
 	}
 	if s == "" {
-		return "localhost:5432"
+		return fmt.Sprintf("localhost:%d", config.DefaultListenPort)
 	}
 	return s
 }
@@ -124,7 +128,7 @@ func onReady(guiURL string, postgresConnMasked string) {
 
 // connectionString returns a short DSN line for the proxy (host=... port=...).
 func connectionString(proxyAddr string) string {
-	host, port := proxyAddr, "5432"
+	host, port := proxyAddr, strconv.Itoa(config.DefaultListenPort)
 	if i := strings.LastIndex(proxyAddr, ":"); i >= 0 && i < len(proxyAddr)-1 {
 		host = proxyAddr[:i]
 		port = proxyAddr[i+1:]

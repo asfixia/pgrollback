@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"pgrollback/pkg/sql"
+	"github.com/asfixia/pgrollback/pkg/sql"
 )
 
 const (

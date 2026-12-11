@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"pgrollback/internal/proxy/gui"
+	"github.com/asfixia/pgrollback/internal/proxy/gui"
 )
 
 // TestSessionProviderAdapter_GetSessions_DoesNotBlockOnRunningQuery is the regression test for

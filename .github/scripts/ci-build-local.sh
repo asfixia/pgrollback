@@ -14,9 +14,7 @@ docker run --rm \
   golang:1.23-bookworm \
   bash -c '
     set -e
-    apt-get update -qq
-    apt-get install -y -qq libayatana-appindicator3-dev
-    go build -o bin/pgrollback ./cmd/pgrollback
+    go build -tags notray -o bin/pgrollback ./cmd/pgrollback
     echo "Build OK: bin/pgrollback"
   '
 

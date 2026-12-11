@@ -10,7 +10,7 @@ import (
 // 1. Criar tabela -> commit (savepoint) -> inserir linha -> commit (savepoint)
 // 2. Verificar linha existe -> rollback -> verificar linha sumiu -> rollback -> verificar tabela sumiu
 func TestTransactionFlow_CompleteCycle(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 	testID := "test_transaction_flow"
 	session, err := pgrollback.GetOrCreateSession(testID)
 	if err != nil {
@@ -47,7 +47,7 @@ func TestTransactionFlow_CompleteCycle(t *testing.T) {
 // TestExcessiveRollback testa fazer mais rollbacks que commits
 // O sistema deve funcionar mas pode dar avisos
 func TestExcessiveRollback(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 	testID := "test_excessive_rollback"
 	session, err := pgrollback.GetOrCreateSession(testID)
 	if err != nil {
@@ -72,7 +72,7 @@ func TestExcessiveRollback(t *testing.T) {
 // TestDisconnectReconnect simula desconexão e reconexão
 // Deve manter a transação ativa e permitir continuar trabalhando
 func TestDisconnectReconnect(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 	testID := "test_disconnect_reconnect"
 
 	// 1. Primeira conexão - cria sessão e faz alterações
@@ -143,7 +143,7 @@ func TestDisconnectReconnect(t *testing.T) {
 // TestNewConnectionStartsTransaction testa que ao conectar sem existir conexão,
 // ele deve conectar e iniciar uma transação
 func TestNewConnectionStartsTransaction(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 	testID := "test_new_connection_" + fmt.Sprintf("%d", time.Now().UnixNano())
 
 	// Primeira conexão - deve criar nova sessão com transação

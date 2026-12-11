@@ -6,8 +6,8 @@ import (
 	"os"
 	"time"
 
-	"pgrollback/pkg/protocol"
-	"pgrollback/pkg/sql"
+	"github.com/asfixia/pgrollback/pkg/protocol"
+	"github.com/asfixia/pgrollback/pkg/sql"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"

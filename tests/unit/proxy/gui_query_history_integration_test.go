@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"pgrollback/internal/proxy"
+	"github.com/asfixia/pgrollback/internal/proxy"
 )
 
 func historyHasQueryContaining(h []proxy.QueryHistoryEntry, needle string) bool {

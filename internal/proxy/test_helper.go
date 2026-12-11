@@ -3,8 +3,8 @@ package proxy
 import (
 	"time"
 
-	"pgrollback/internal/config"
-	"pgrollback/internal/testutil"
+	"github.com/asfixia/pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/internal/testutil"
 )
 
 // logIfVerbose é um wrapper para testutil.LogIfVerbose para manter compatibilidade
@@ -13,40 +13,22 @@ func logIfVerbose(format string, args ...interface{}) {
 	testutil.LogIfVerbose(format, args...)
 }
 
-// newPgRollbackFromConfig cria uma instância PGROLLBACK a partir da configuração
-// Tenta carregar de:
-// 1. Variável de ambiente PGROLLBACK_CONFIG (se definida)
-// 2. config/pgrollback.yaml (relativo ao diretório de trabalho)
-// 3. Busca automática (pasta do executável ou config/)
-// Se não conseguir carregar a configuração, usa valores padrão
+// newPgRollbackFromConfig creates a PgRollback for the throwaway test database started by
+// testutil.StartTestPostgres. Returns nil when there is none, never a default or shared server.
 func newPgRollbackFromConfig() *PgRollback {
-	var cfg *config.Config
-	var err error
-	configPath := testutil.ConfigPath()
-	if configPath == "" {
+	configPath, err := testutil.TestConfigFile()
+	if err != nil {
+		logIfVerbose("No test database: %v", err)
 		return nil
 	}
-	logIfVerbose("Trying config path: %s", configPath)
-	cfg, err = config.LoadConfig(configPath)
+	cfg, err := config.LoadConfig(configPath)
 	if err != nil {
 		logIfVerbose("Warning: Failed to load config from %s: %v", configPath, err)
-		// Tenta busca automática
-		configPath = ""
-		cfg, err = config.LoadConfig(configPath)
+		return nil
 	}
 
-	if err != nil {
-		logIfVerbose("Warning: Failed to load config: %v, using defaults", err)
-		// Fallback para valores padrão se não conseguir carregar config
-		return NewPgRollback("localhost", 5432, "postgres", "postgres", "", 3600*time.Second, 24*time.Hour, 0)
-	}
-
-	configPathDisplay := "auto"
-	if configPath != "" {
-		configPathDisplay = configPath
-	}
 	logIfVerbose("Loaded config from %s: host=%s, port=%d, database=%s, user=%s",
-		configPathDisplay, cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database, cfg.Postgres.User)
+		configPath, cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database, cfg.Postgres.User)
 
 	keepaliveInterval := time.Duration(0)
 	if cfg.Proxy.KeepaliveInterval.Duration > 0 {

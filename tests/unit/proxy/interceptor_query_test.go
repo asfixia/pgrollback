@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"pgrollback/internal/proxy"
-	"pgrollback/internal/testutil"
+	"github.com/asfixia/pgrollback/internal/proxy"
+	"github.com/asfixia/pgrollback/internal/testutil"
 )
 
 const testSetupConnectionID proxy.ConnectionID = 0
@@ -26,7 +26,7 @@ func assertReleaseSavepointQuery(t *testing.T, query string, expectedLevel int) 
 }
 
 func TestHandleBegin(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 	session, err := pgrollback.GetOrCreateSession("empty123")
 	if err != nil {
 		t.Fatalf("Failed to create the session for testing BEGIN")
@@ -69,7 +69,7 @@ func TestHandleBegin(t *testing.T) {
 }
 
 func TestHandleCommit(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 
 	session := newTestSessionWithLevel(pgrollback, "test123")
 	if session == nil {
@@ -116,7 +116,7 @@ func TestHandleCommit(t *testing.T) {
 }
 
 func TestHandleRollback(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 
 	t.Run("rollback_to_savepoint_when_level_gt_0", func(t *testing.T) {
 		session := newTestSessionWithLevel(pgrollback, "test123")
@@ -167,7 +167,7 @@ func TestHandleRollback(t *testing.T) {
 }
 
 func TestHandlePgRollbackCommandUnit(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 
 	t.Run("invalid_command", func(t *testing.T) {
 		session := newTestSession(pgrollback)
@@ -307,7 +307,7 @@ func TestHandlePgRollbackCommandUnit(t *testing.T) {
 }
 
 func TestInterceptQuery_NormalQueries(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 	session := newTestSession(pgrollback)
 
 	t.Run("select_query_passes_through", func(t *testing.T) {
@@ -370,7 +370,7 @@ func TestInterceptQuery_NormalQueries(t *testing.T) {
 // TestInterceptQuery_Routing is a table-driven test for InterceptQuery dispatch and ROLLBACK vs ROLLBACK TO SAVEPOINT.
 // It documents when a query is passed through unchanged vs intercepted, and helps find routing bugs.
 func TestInterceptQuery_Routing(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 
 	tests := []struct {
 		name              string
@@ -463,7 +463,7 @@ func TestInterceptQuery_Routing(t *testing.T) {
 // TestInterceptQuery_MultipleSavepoints verifies single-level semantics: only the first BEGIN
 // creates a savepoint; further BEGINs are no-op. COMMIT/ROLLBACK when level 0 are no-op.
 func TestInterceptQuery_MultipleSavepoints(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 	session := newTestSession(pgrollback)
 
 	// First BEGIN creates level 1
@@ -527,7 +527,7 @@ func TestInterceptQuery_MultipleSavepoints(t *testing.T) {
 }
 
 func TestExecuteWithLock(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 	testID := "test_execute_lock_unique_id_1231231567"
 	session, err := pgrollback.GetOrCreateSession(testID)
 	if err != nil {

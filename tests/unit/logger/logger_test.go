@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"pgrollback/pkg/logger"
+	"github.com/asfixia/pgrollback/pkg/logger"
 )
 
 func TestLogLevel(t *testing.T) {

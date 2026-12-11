@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"pgrollback/internal/proxy/gui"
-	sqlpkg "pgrollback/pkg/sql"
+	"github.com/asfixia/pgrollback/internal/proxy/gui"
+	sqlpkg "github.com/asfixia/pgrollback/pkg/sql"
 )
 
 // ConnectionID is an opaque identifier for a proxy connection, used to allow

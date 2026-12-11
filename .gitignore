@@ -9,6 +9,8 @@ bin/
 *.md
 !/README.md
 !/CONTRIBUTING.md
+!/doc/*.md
+!/examples/*/README.md
 /.vscode
 opencode.json
 *.log

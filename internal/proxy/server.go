@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/asfixia/pgrollback/internal/config"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
 
@@ -22,7 +23,7 @@ const (
 	// DefaultSessionTimeout é o timeout padrão para sessões se não especificado
 	DefaultSessionTimeout = 24 * time.Hour
 	// DefaultListenPort é a porta padrão de escuta se não especificada
-	DefaultListenPort = 5433
+	DefaultListenPort = config.DefaultListenPort
 	// portCheckTimeout é o timeout para verificar se uma porta está em uso
 	portCheckTimeout = 100 * time.Millisecond
 	// serverStartupCheckAttempts é o número de tentativas para verificar se o servidor está escutando

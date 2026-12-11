@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	sqlpkg "pgrollback/pkg/sql"
+	sqlpkg "github.com/asfixia/pgrollback/pkg/sql"
 )
 
 // newTestSessionDB returns a realSessionDB with no real connection (nil conn/tx), suitable for query history unit tests.

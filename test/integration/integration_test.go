@@ -18,9 +18,11 @@ import (
 	"testing"
 	"time"
 
-	"pgrollback/internal/proxy"
-	"pgrollback/pkg/logger"
-	"pgrollback/pkg/postgres"
+	"github.com/asfixia/pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/internal/proxy"
+	"github.com/asfixia/pgrollback/internal/testutil"
+	"github.com/asfixia/pgrollback/pkg/logger"
+	"github.com/asfixia/pgrollback/pkg/postgres"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -38,8 +40,24 @@ func PrintR(v interface{}) string {
 }
 
 func TestMain(m *testing.M) {
-	// Permite especificar caminho do config via variável de ambiente
-	cfg := getConfig()
+	stopPostgres := testutil.StartTestPostgres()
+	code := runIntegrationTests(m)
+	stopPostgres()
+	os.Exit(code)
+}
+
+func runIntegrationTests(m *testing.M) int {
+	configPath, err := testutil.TestConfigFile()
+	if err != nil {
+		fmt.Printf("Skipping integration tests: %v\n", err)
+		return 0
+	}
+	cfg, err := config.LoadConfig(configPath)
+	if err != nil {
+		fmt.Printf("Failed to load config: %v\n", err)
+		return 1
+	}
+	pgrollbackConfig = cfg
 
 	// Inicializa o logger a partir da configuração
 	if err := logger.InitFromConfig(cfg); err != nil {
@@ -47,30 +65,11 @@ func TestMain(m *testing.M) {
 		// Não falha o teste se o logger não inicializar, apenas usa padrão
 	}
 
-	// Usa porta da configuração
-	pgrollbackListenPort := cfg.Proxy.ListenPort
-	if pgrollbackListenPort == 0 {
-		pgrollbackListenPort = proxy.DefaultListenPort
-	}
-
-	// Avisa se estiver usando porta 5432 (pode conflitar com PostgreSQL real)
-	if pgrollbackListenPort == 5432 {
-		logger.Warn("PgRollback está usando porta 5432, que pode conflitar com PostgreSQL real")
-		logger.Warn("Considere usar uma porta diferente (ex: 15433) para testes")
-	}
-
-	useExternalServer := os.Getenv("PGROLLBACK_USE_EXTERNAL_SERVER") == "1" || os.Getenv("PGROLLBACK_USE_EXTERNAL_SERVER") == "true"
-	if useExternalServer {
-		// Servidor pgrollback já rodando em outro processo (ex.: para debug sem timeout de conexão).
-		// Não inicia nem encerra o servidor; os testes usam a porta do config.
-		code := m.Run()
-		os.Exit(code)
-	}
-
 	keepaliveInterval := time.Duration(0)
 	if cfg.Proxy.KeepaliveInterval.Duration > 0 {
 		keepaliveInterval = cfg.Proxy.KeepaliveInterval.Duration
 	}
+	// Port 0: the OS picks a free port, so the suite never collides with a pgrollback already running.
 	pgServer = proxy.NewServer(
 		cfg.Postgres.Host,
 		cfg.Postgres.Port,
@@ -81,20 +80,21 @@ func TestMain(m *testing.M) {
 		cfg.Postgres.SessionTimeout.Duration,
 		keepaliveInterval,
 		cfg.Proxy.ListenHost,
-		pgrollbackListenPort,
+		0,
 		false,
 	)
 	if err := pgServer.StartError(); err != nil {
 		fmt.Printf("Failed to start server: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
+	cfg.Proxy.ListenPort = pgServer.ListenPort()
 
 	time.Sleep(100 * time.Millisecond)
 
 	code := m.Run()
 
 	pgServer.Stop()
-	os.Exit(code)
+	return code
 }
 
 // --- Testes ---

@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 
-	"pgrollback/internal/proxy/gui"
+	"github.com/asfixia/pgrollback/internal/proxy/gui"
 )
 
 // BackendStartupCache holds ParameterStatus and BackendKeyData from the real PostgreSQL

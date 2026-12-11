@@ -1,0 +1,12 @@
+{
+  "name": "pgrollback-example-playwright-todo",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "check-db": "node scripts/check-db.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "pg": "^8.13.1"
+  }
+}

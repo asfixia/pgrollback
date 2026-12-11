@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"pgrollback/internal/config"
-	"pgrollback/internal/proxy/gui"
-	"pgrollback/pkg/logger"
+	"github.com/asfixia/pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/internal/proxy/gui"
+	"github.com/asfixia/pgrollback/pkg/logger"
 )
 
 // QueryOrigin is the client connection a query came from. pgrollback only sees the PostgreSQL

@@ -10,8 +10,8 @@ import (
 
 	pg_query "github.com/pganalyze/pg_query_go/v5"
 
-	"pgrollback/pkg/protocol"
-	"pgrollback/pkg/sql"
+	"github.com/asfixia/pgrollback/pkg/protocol"
+	"github.com/asfixia/pgrollback/pkg/sql"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"

@@ -9,34 +9,19 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"pgrollback/internal/config"
-	"pgrollback/internal/testutil"
-	"pgrollback/pkg/logger"
+	"github.com/asfixia/pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/internal/testutil"
+	"github.com/asfixia/pgrollback/pkg/logger"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
+// pgrollbackConfig points at the throwaway PostgreSQL started in TestMain.
 var pgrollbackConfig *config.Config
-
-func init() {
-	configPath := testutil.ConfigPath()
-	cfg, err := config.LoadConfig(configPath)
-	if err != nil {
-		fmt.Printf("Failed to load config: %v\n", err)
-		os.Exit(1)
-	}
-
-	pgrollbackConfig = cfg
-}
-
-func getConfig() *config.Config {
-	return pgrollbackConfig
-}
 
 // --- Configuração e DSN ---
 
@@ -72,50 +57,10 @@ func getPgRollbackProxyDSN(testID string) string {
 }
 
 // getRealPostgresDSN retorna o DSN para conectar diretamente ao servidor PostgreSQL real
-// (sem passar pelo proxy pgrollback)
-// Usa variáveis de ambiente se disponíveis, caso contrário usa a configuração do pgrollback.yaml
-func getRealPostgresDSN(t *testing.T) string {
-	host := os.Getenv("POSTGRES_HOST")
-	port := os.Getenv("POSTGRES_PORT")
-	user := os.Getenv("POSTGRES_USER")
-	pass := os.Getenv("POSTGRES_PASSWORD")
-	db := os.Getenv("POSTGRES_DB")
-
-	// Se variáveis de ambiente não estão configuradas, usa a configuração do pgrollback.yaml
-	if host == "" || port == "" || user == "" || db == "" {
-		if pgrollbackConfig == nil {
-			t.Fatalf("POSTGRES_* environment variables or pgrollback.yaml config required for direct PostgreSQL connection")
-		}
-		if host == "" {
-			host = pgrollbackConfig.Postgres.Host
-			if host == "" {
-				host = "localhost"
-			}
-		}
-		if port == "" {
-			port = fmt.Sprintf("%d", pgrollbackConfig.Postgres.Port)
-			if port == "0" {
-				port = "5432"
-			}
-		}
-		if user == "" {
-			user = pgrollbackConfig.Postgres.User
-			if user == "" {
-				user = "postgres"
-			}
-		}
-		if pass == "" {
-			pass = pgrollbackConfig.Postgres.Password
-		}
-		if db == "" {
-			db = pgrollbackConfig.Postgres.Database
-			if db == "" {
-				db = "postgres"
-			}
-		}
-	}
-
-	return fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable", host, port, user, pass, db)
+// (sem passar pelo proxy pgrollback): o PostgreSQL descartável iniciado no TestMain.
+func getRealPostgresDSN() string {
+	p := pgrollbackConfig.Postgres
+	return fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=disable", p.Host, p.Port, p.User, p.Password, p.Database)
 }
 
 // --- Conexão ---
@@ -133,7 +78,7 @@ func pingConnection(t *testing.T, db *sql.DB) {
 // Estabelece a conexão imediatamente e retorna o *sql.DB configurado.
 func connectToRealPostgres(t *testing.T) *sql.DB {
 	t.Helper()
-	realPostgresDSN := getRealPostgresDSN(t)
+	realPostgresDSN := getRealPostgresDSN()
 	postgresDBDirect, err := sql.Open("pgx", realPostgresDSN)
 	if err != nil {
 		t.Fatalf("Failed to open direct PostgreSQL connection: %v", err)

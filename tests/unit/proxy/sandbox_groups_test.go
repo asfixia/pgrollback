@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"pgrollback/internal/config"
+	"github.com/asfixia/pgrollback/internal/config"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )

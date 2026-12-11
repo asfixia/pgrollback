@@ -2,7 +2,6 @@ package tstproxy
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
@@ -40,33 +39,22 @@ func TestSelect1AsUm(t *testing.T) {
 	t.Logf("This confirms the pgrollback server correctly handles SELECT queries with column aliases")
 }
 
-// TestSelectSiteUser runs SELECT * FROM p_conab_cafe.site_user LIMIT 10 through the proxy,
-// asserts row count is 10, discovers how many fields are returned, and asserts at least two different column types.
-// Skipped in CI (e.g. GitHub Actions) because the database has no p_conab_cafe schema/site_user table.
-func TestSelectSiteUser(t *testing.T) {
-	if os.Getenv("GITHUB_ACTIONS") == "true" || os.Getenv("CI") == "true" {
-		t.Skip("Skipping TestSelectSiteUser in CI: requires p_conab_cafe.site_user table (application schema)")
-	}
+// TestSelectRowsWithMixedColumnTypes runs a 10-row SELECT through the proxy,
+// discovers how many fields are returned, and asserts at least two different column types.
+func TestSelectRowsWithMixedColumnTypes(t *testing.T) {
 	cfg := getConfigForProxyTest(t)
-	if cfg == nil {
-		return
-	}
 
-	if !isPostgreSQLAvailable(t, cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database, cfg.Postgres.User, cfg.Postgres.Password) {
-		t.Skipf("Skipping test - PostgreSQL is not available at %s:%d", cfg.Postgres.Host, cfg.Postgres.Port)
-		return
-	}
-
-	db, ctx, cleanup := connectToProxyForTest(t, "select_site_user")
+	db, ctx, cleanup := connectToProxyForTest(t, "select_mixed_types")
 	defer cleanup()
 
 	queryTimeout := getOrDefault(cfg.Test.QueryTimeout.Duration, 5*time.Second)
 	queryCtx, queryCancel := context.WithTimeout(ctx, queryTimeout)
 	defer queryCancel()
 
-	rows, err := db.QueryContext(queryCtx, `SELECT * FROM "p_conab_cafe"."site_user" LIMIT 10`)
+	rows, err := db.QueryContext(queryCtx, `SELECT g AS id, 'user_' || g AS name, now() AS created_at, g % 2 = 0 AS active
+		FROM generate_series(1, 20) AS g LIMIT 10`)
 	if err != nil {
-		t.Fatalf("Failed to execute site_user SELECT: %v", err)
+		t.Fatalf("Failed to execute SELECT: %v", err)
 	}
 	defer rows.Close()
 

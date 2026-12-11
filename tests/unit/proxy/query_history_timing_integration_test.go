@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"pgrollback/internal/proxy"
+	"github.com/asfixia/pgrollback/internal/proxy"
 )
 
 // parseLoggedQueryDuration parses the duration string stored in query history

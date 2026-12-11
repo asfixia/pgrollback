@@ -6,12 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"pgrollback/internal/config"
-	"pgrollback/internal/proxy"
+	"github.com/asfixia/pgrollback/internal/proxy"
 )
 
 func TestGetOrCreateSession(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 
 	t.Run("create_new_session", func(t *testing.T) {
 		testID := "test123"
@@ -40,7 +39,7 @@ func TestGetOrCreateSession(t *testing.T) {
 }
 
 func TestGetSession(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 
 	t.Run("get_non_existent_session", func(t *testing.T) {
 		session := pgrollback.GetSession("nonexistent")
@@ -51,7 +50,7 @@ func TestGetSession(t *testing.T) {
 }
 
 func TestConcurrency(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 	testID := "concurrent_test"
 
 	var wg sync.WaitGroup
@@ -79,7 +78,7 @@ func TestConcurrency(t *testing.T) {
 }
 
 func TestGetAllSessions(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 
 	t.Run("empty_sessions", func(t *testing.T) {
 		sessions := pgrollback.GetAllSessions()
@@ -121,7 +120,7 @@ func TestGetAllSessions(t *testing.T) {
 }
 
 func TestDestroySession(t *testing.T) {
-	pgrollback := newPgRollbackFromConfig()
+	pgrollback := newPgRollbackFromConfig(t)
 
 	t.Run("destroy_non_existent_session", func(t *testing.T) {
 		err := pgrollback.DestroySession("nonexistent_session")
@@ -227,11 +226,8 @@ func TestDestroySession(t *testing.T) {
 func TestCleanupExpiredSessions(t *testing.T) {
 	// Para este teste específico, precisamos de um timeout curto
 	// Carrega config e usa timeout curto para o teste
-	cfg, err := config.LoadConfig(GetConfigPath())
+	cfg := getConfigForProxyTest(t)
 	var pgrollback *proxy.PgRollback
-	if err != nil {
-		t.Fatalf("Failed to load config: %v", err)
-	}
 	sessionTimeout := cfg.Postgres.SessionTimeout.Duration
 	if sessionTimeout <= 0 {
 		sessionTimeout = 24 * time.Hour
@@ -275,10 +271,7 @@ func TestCleanupExpiredSessions(t *testing.T) {
 }
 
 func TestSessionTimeout(t *testing.T) {
-	cfg, err := config.LoadConfig(GetConfigPath())
-	if err != nil {
-		t.Fatalf("Failed to load config: %v", err)
-	}
+	cfg := getConfigForProxyTest(t)
 	sessionTimeout := cfg.Postgres.SessionTimeout.Duration
 	if sessionTimeout <= 0 {
 		sessionTimeout = 24 * time.Hour
@@ -295,7 +288,7 @@ func TestSessionTimeout(t *testing.T) {
 	)
 
 	testID := "timeout_test_session"
-	_, err = pgrollback.GetOrCreateSession(testID)
+	_, err := pgrollback.GetOrCreateSession(testID)
 	if err != nil {
 		t.Fatalf("GetOrCreateSession() error = %v", err)
 	}

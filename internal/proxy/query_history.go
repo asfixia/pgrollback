@@ -4,8 +4,8 @@ import (
 	"strings"
 	"time"
 
-	"pgrollback/internal/proxy/gui"
-	sqlpkg "pgrollback/pkg/sql"
+	"github.com/asfixia/pgrollback/internal/proxy/gui"
+	sqlpkg "github.com/asfixia/pgrollback/pkg/sql"
 )
 
 // maxQueryHistory caps each session's view; the global HistoryLog keeps more, across sessions.

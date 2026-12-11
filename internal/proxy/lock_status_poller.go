@@ -3,7 +3,7 @@ package proxy
 import (
 	"time"
 
-	"pgrollback/internal/proxy/gui"
+	"github.com/asfixia/pgrollback/internal/proxy/gui"
 )
 
 // lockStatusPollInterval is how often the background poller refreshes LockStatus for all

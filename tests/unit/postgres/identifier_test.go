@@ -3,7 +3,7 @@ package postgres_test
 import (
 	"testing"
 
-	"pgrollback/pkg/postgres"
+	"github.com/asfixia/pgrollback/pkg/postgres"
 )
 
 func TestQuoteIdentifier(t *testing.T) {

@@ -3,7 +3,7 @@ package protocol_test
 import (
 	"testing"
 
-	"pgrollback/pkg/protocol"
+	"github.com/asfixia/pgrollback/pkg/protocol"
 )
 
 func TestParseApplicationIdentity(t *testing.T) {
