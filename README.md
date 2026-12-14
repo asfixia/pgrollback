@@ -42,7 +42,7 @@ Each sandbox (picked by `application_name`) holds one backend connection with on
 
 The real thing, [examples/playwright-todo](examples/playwright-todo) (Postgres with seed data, pgrollback, a small Node todo app and parallel Playwright tests, all in Docker Compose):
 
-![pgrollback demo: a todo app shows its three seed todos; four Playwright tests run in parallel while the pgrollback GUI lists one live sandbox per test; after the run the app and the real database still hold only the seed rows; a second run passes again with no reset](doc/demo.gif)
+![pgrollback demo: the todo app shows its 3 todos; a Playwright test opens it in its own pgrollback sandbox, adds "Water the plants" and marks "Buy milk" done while the pgrollback GUI lists the INSERT and UPDATE; the test ends and pgrollback rolls the sandbox back; reloading the app shows the same 3 todos as before](doc/demo.gif)
 
 ## Quick start
 

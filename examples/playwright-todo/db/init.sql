@@ -7,4 +7,6 @@ CREATE TABLE todos (
 INSERT INTO todos (title, done) VALUES
   ('Buy milk', false),
   ('Write the report', false),
-  ('Call the plumber', true);
+  ('Email the client', false),
+  ('Book the flights', false),
+  ('Renew the license', false);
