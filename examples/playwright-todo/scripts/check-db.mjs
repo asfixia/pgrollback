@@ -5,7 +5,9 @@ import pg from 'pg';
 const seed = [
   { id: 1, title: 'Buy milk', done: false },
   { id: 2, title: 'Write the report', done: false },
-  { id: 3, title: 'Call the plumber', done: true },
+  { id: 3, title: 'Email the client', done: false },
+  { id: 4, title: 'Book the flights', done: false },
+  { id: 5, title: 'Renew the license', done: false },
 ];
 
 const client = new pg.Client({

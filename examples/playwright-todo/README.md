@@ -8,7 +8,7 @@ Needs Docker and Node 20+. Ports 3000, 5432 and 5433 must be free.
 docker compose up -d --wait
 ```
 
-Open http://localhost:3000: three todos.
+Open http://localhost:3000: five todos.
 
 ```bash
 npm ci
@@ -16,7 +16,7 @@ npx playwright install chromium
 npm test
 ```
 
-Four tests run at the same time, each in its own sandbox; two of them add the same todo and both still see only one. Reload http://localhost:3000: still the same three todos. Run `npm test` again: no reset needed.
+Four tests run at the same time, each in its own sandbox; two of them add the same todo and both still see only one. Reload http://localhost:3000: still the same five todos. Run `npm test` again: no reset needed.
 
 ```bash
 npm run check-db   # reads Postgres directly on :5432: only the seed rows

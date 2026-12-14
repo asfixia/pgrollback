@@ -1,9 +1,9 @@
 import { test, expect } from './pgrollback';
 
-// Every test starts from the seed (3 todos), whatever the other tests are doing at the same time.
+// Every test starts from the seed (5 todos), whatever the other tests are doing at the same time.
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('listitem')).toHaveCount(3);
+  await expect(page.getByRole('listitem')).toHaveCount(5);
 });
 
 // The same title added by two tests running in parallel: each one sees only its own row.
@@ -13,7 +13,7 @@ for (const who of ['Alice', 'Bob']) {
     await page.getByRole('button', { name: 'Add' }).click();
 
     await expect(page.getByRole('listitem').filter({ hasText: 'Water the plants' })).toHaveCount(1);
-    await expect(page.getByRole('listitem')).toHaveCount(4);
+    await expect(page.getByRole('listitem')).toHaveCount(6);
   });
 }
 
@@ -29,5 +29,5 @@ test('delete a todo', async ({ page }) => {
   await page.getByRole('listitem').filter({ hasText: 'Write the report' }).getByRole('button', { name: 'Delete' }).click();
 
   await expect(page.getByRole('listitem').filter({ hasText: 'Write the report' })).toHaveCount(0);
-  await expect(page.getByRole('listitem')).toHaveCount(2);
+  await expect(page.getByRole('listitem')).toHaveCount(4);
 });
