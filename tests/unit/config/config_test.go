@@ -156,7 +156,7 @@ func clearConfigEnvVars(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{
 		"POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_SESSION_TIMEOUT",
-		"PGROLLBACK_LISTEN_HOST", "PGROLLBACK_LISTEN_PORT", "PGROLLBACK_TIMEOUT", "PGROLLBACK_KEEPALIVE_INTERVAL",
+		"PGROLLBACK_LISTEN_HOST", "PGROLLBACK_LISTEN_PORT", "PGROLLBACK_TIMEOUT", "PGROLLBACK_KEEPALIVE_INTERVAL", "PGROLLBACK_BEGIN_WAIT",
 		"PGROLLBACK_LANGUAGE", "PGROLLBACK_LOG_LEVEL", "PGROLLBACK_LOG_FILE",
 	} {
 		t.Setenv(k, "")
@@ -205,6 +205,7 @@ func TestLoadConfig_EnvironmentOverridesYAML(t *testing.T) {
 	t.Setenv("PGROLLBACK_LISTEN_PORT", "7654")
 	t.Setenv("PGROLLBACK_TIMEOUT", "99s")
 	t.Setenv("PGROLLBACK_KEEPALIVE_INTERVAL", "77s")
+	t.Setenv("PGROLLBACK_BEGIN_WAIT", "5s")
 	t.Setenv("PGROLLBACK_LANGUAGE", "pt")
 	t.Setenv("PGROLLBACK_LOG_LEVEL", "env-level")
 	t.Setenv("PGROLLBACK_LOG_FILE", "/env.log")
@@ -241,6 +242,9 @@ func TestLoadConfig_EnvironmentOverridesYAML(t *testing.T) {
 	}
 	if c.Proxy.Timeout != 99*time.Second {
 		t.Errorf("Proxy.Timeout = %v, want 99s", c.Proxy.Timeout)
+	}
+	if c.Proxy.BeginWait.Duration != 5*time.Second {
+		t.Errorf("Proxy.BeginWait = %v, want 5s", c.Proxy.BeginWait.Duration)
 	}
 	if c.Proxy.KeepaliveInterval.Duration != 77*time.Second {
 		t.Errorf("Proxy.KeepaliveInterval = %v, want 77s", c.Proxy.KeepaliveInterval.Duration)

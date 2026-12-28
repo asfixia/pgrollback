@@ -40,6 +40,7 @@ proxy:               # where tests and apps connect (PostgreSQL protocol and GUI
 | `proxy.listen_port` | `PGROLLBACK_LISTEN_PORT` | `5433` | |
 | `proxy.timeout` | `PGROLLBACK_TIMEOUT` | `1h` | Idle time after which `pgrollback cleanup` ends a sandbox. |
 | `proxy.keepalive_interval` | `PGROLLBACK_KEEPALIVE_INTERVAL` | `60s` | Pings each backend connection; keep it below `session_timeout`. |
+| `proxy.begin_wait` | `PGROLLBACK_BEGIN_WAIT` | `30s` | How long a `BEGIN` waits while another connection of the same sandbox has a transaction open; then it fails. `0s` fails at once. |
 | `proxy.language` | `PGROLLBACK_LANGUAGE` | `en` | Language of the errors pgrollback itself sends: `en` or `pt`. Errors from Postgres pass through unchanged. |
 | `logging.level` | `PGROLLBACK_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. |
 | `logging.file` | `PGROLLBACK_LOG_FILE` | *(stderr)* | |

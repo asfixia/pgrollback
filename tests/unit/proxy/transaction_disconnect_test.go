@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/asfixia/pgrollback/internal/proxy"
 	"github.com/asfixia/pgrollback/internal/testutil"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // Driver for database/sql
@@ -83,10 +84,12 @@ func TestUserTransactionRolledBackOnDisconnect(t *testing.T) {
 
 // TestOnlyOneConnectionMayHaveOpenTransaction verifies that when two connections
 // use the same pgrollback session (same testID), only one can have an open user transaction
-// (BEGIN) at a time; the second BEGIN returns ErrOnlyOneTransactionAtATime.
+// (BEGIN) at a time; the second BEGIN gives up with ErrOnlyOneTransactionAtATime after BeginWait.
 func TestOnlyOneConnectionMayHaveOpenTransaction(t *testing.T) {
 	testID := "test_only_one_tx"
 	ctx := context.Background()
+	defer func(wait time.Duration) { proxy.BeginWait = wait }(proxy.BeginWait)
+	proxy.BeginWait = 200 * time.Millisecond
 
 	db1, _, proxyServer, cleanup := connectToProxyForTestWithServer(t, testID)
 	defer cleanup()
@@ -122,6 +125,59 @@ func TestOnlyOneConnectionMayHaveOpenTransaction(t *testing.T) {
 	// After first connection's BEGIN, savepoint level is 1.
 	if level := session.DB.GetSavepointLevel(); level != 1 {
 		t.Errorf("SavepointLevel = %d, want 1", level)
+	}
+}
+
+// TestParallelTransactionsTakeTurns verifies that connections of one sandbox that transact at the
+// same time all succeed, one after the other, and that a ROLLBACK undoes only its own rows.
+func TestParallelTransactionsTakeTurns(t *testing.T) {
+	const clients = 8
+	testID := "test_tx_turns"
+	ctx := context.Background()
+	db, _, proxyServer, cleanup := connectToProxyForTestWithServer(t, testID)
+	defer cleanup()
+	cfg := getConfigForProxyTest(t)
+	if cfg == nil {
+		return
+	}
+	table := fmt.Sprintf("tx_turns_%d", time.Now().UnixNano())
+	if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (client int)"); err != nil {
+		t.Fatal(err)
+	}
+
+	errs := make(chan error, clients)
+	for i := 0; i < clients; i++ {
+		go func() {
+			conn := openDBToProxy(t, proxyServer.ListenHost(), proxyServer.ListenPort(), cfg, "pgrollback_"+testID)
+			defer conn.Close()
+			tx, err := conn.BeginTx(ctx, nil)
+			if err != nil {
+				errs <- fmt.Errorf("client %d BEGIN: %w", i, err)
+				return
+			}
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s VALUES (%d)", table, i)); err != nil {
+				errs <- fmt.Errorf("client %d INSERT: %w", i, err)
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+			if i%2 == 0 {
+				errs <- tx.Commit()
+			} else {
+				errs <- tx.Rollback()
+			}
+		}()
+	}
+	for i := 0; i < clients; i++ {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+
+	session := proxyServer.PgRollback.GetSession(testID)
+	testutil.AssertRowCountWithCondition(t, session.DB.Tx(), table, "client % 2 = 0", clients/2, "committed rows stay")
+	testutil.AssertRowCountWithCondition(t, session.DB.Tx(), table, "client % 2 = 1", 0, "rolled back rows are gone")
+	if level := session.DB.GetSavepointLevel(); level != 0 {
+		t.Errorf("SavepointLevel = %d, want 0", level)
 	}
 }
 

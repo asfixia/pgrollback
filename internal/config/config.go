@@ -102,6 +102,7 @@ type ProxyConfig struct {
 	ListenPort        int           `yaml:"listen_port" json:"listen_port"`
 	Timeout           time.Duration `yaml:"timeout" json:"timeout"`
 	KeepaliveInterval Duration      `yaml:"keepalive_interval" json:"keepalive_interval"` // Intervalo de ping para manter conexão viva (ex.: em debugging)
+	BeginWait         Duration      `yaml:"begin_wait" json:"begin_wait"`                 // How long a BEGIN waits for another connection's open transaction in the same sandbox; 0 = refuse at once
 	Language          string        `yaml:"language" json:"language"`                     // Errors the proxy itself sends to clients: "en" or "pt"
 }
 
@@ -215,6 +216,7 @@ func LoadConfigWithPath(configPath string) (*LoadConfigResult, error) {
 			ListenPort:        DefaultListenPort,
 			Timeout:           3600 * time.Second,
 			KeepaliveInterval: Duration{Duration: 60 * time.Second},
+			BeginWait:         Duration{Duration: 30 * time.Second},
 			Language:          "en",
 		},
 		Logging: LoggingConfig{
@@ -347,6 +349,11 @@ func loadFromEnv(config *Config) {
 		{"PGROLLBACK_KEEPALIVE_INTERVAL", func(v string) {
 			if d, err := time.ParseDuration(v); err == nil {
 				config.Proxy.KeepaliveInterval = Duration{Duration: d}
+			}
+		}, nil},
+		{"PGROLLBACK_BEGIN_WAIT", func(v string) {
+			if d, err := time.ParseDuration(v); err == nil {
+				config.Proxy.BeginWait = Duration{Duration: d}
 			}
 		}, nil},
 		{"PGROLLBACK_LANGUAGE", func(v string) { config.Proxy.Language = v }, nil},

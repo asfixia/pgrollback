@@ -147,7 +147,7 @@ func (p *PgRollback) interceptPgRollbackCommand(testID string, query string) (st
 // - Cada BEGIN cria um novo savepoint, permitindo rollback aninhado
 // - O primeiro BEGIN (SavepointLevel = 0) marca o "ponto de início" desta conexão/cliente
 // - Savepoints subsequentes permitem rollback parcial dentro da mesma conexão
-// - When connID != 0, BEGIN fails with ErrOnlyOneTransactionAtATime if connectionWithOpenTx is another connection.
+// - When another connection has the open transaction, the SAVEPOINT waits for it to end (ClaimOpenTransaction).
 //
 // Caso de uso PHP:
 // - PHP conecta → executa BEGIN → cria savepoint pgrollback_v_1 (ponto de início)

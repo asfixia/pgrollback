@@ -37,6 +37,7 @@ func main() {
 	}
 
 	cfg := config.GetCfg()
+	proxy.BeginWait = cfg.Proxy.BeginWait.Duration
 	server := proxy.NewServer(
 		cfg.Postgres.Host,
 		cfg.Postgres.Port,

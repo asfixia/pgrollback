@@ -21,7 +21,12 @@ import (
 // nested BEGIN (same connection) while rejecting BEGIN from a different connection.
 type ConnectionID = uintptr
 
-// ErrOnlyOneTransactionAtATime is returned when a second connection tries to BEGIN while another already has an open user transaction on the same session.
+// BeginWait (config proxy.begin_wait, set at startup) is how long a BEGIN waits for the open transaction of another
+// connection of the same sandbox. It has to end: one client that opens two transactions at once would wait for itself
+// forever.
+var BeginWait = 30 * time.Second
+
+// ErrOnlyOneTransactionAtATime is returned when a second connection tries to BEGIN and another one keeps its user transaction open on the same session for longer than BeginWait.
 var ErrOnlyOneTransactionAtATime = errors.New("only one transaction could start a transaction at a time on our pgrollback")
 
 // guiState holds GUI-observable session fields with its own RWMutex.
@@ -57,8 +62,9 @@ type realSessionDB struct {
 	mu                   sync.RWMutex // main lock: conn/tx state + serializes SQL I/O
 	Gui                  guiState     // GUI-observable state; see guiState doc
 	SavepointLevel       int
-	connectionWithOpenTx ConnectionID // which connection has the open user transaction; 0 when none (mu)
-	inUserTx             atomic.Bool  // mirrors connectionWithOpenTx != 0; lets GUI reads skip mu entirely (see HasOpenUserTransaction)
+	connectionWithOpenTx ConnectionID  // which connection has the open user transaction; 0 when none (mu)
+	txReleased           chan struct{} // closed when the open user transaction ends; nil when no BEGIN waits for it (mu)
+	inUserTx             atomic.Bool   // mirrors connectionWithOpenTx != 0; lets GUI reads skip mu entirely (see HasOpenUserTransaction)
 	stopKeepalive        func()
 	ctx                  context.Context
 	cancelConn           atomic.Pointer[pgconn.PgConn] // conn.PgConn(), readable without mu (backendConnForCancel)
@@ -189,15 +195,8 @@ func (d *realSessionDB) HasOpenUserTransaction() bool {
 	return d.inUserTx.Load()
 }
 
-// isTransactionHeldByOtherConnection returns true when a connection other than connID has the open transaction.
+// isTransactionHeldByOtherConnectionLocked returns true when a connection other than connID has the open transaction.
 // Caller must hold d.mu.
-func (d *realSessionDB) isTransactionHeldByOtherConnection(connID ConnectionID) bool {
-	d.mu.RLock()
-	answer := d.isTransactionHeldByOtherConnectionLocked(connID)
-	d.mu.RUnlock()
-	return answer
-}
-
 func (d *realSessionDB) isTransactionHeldByOtherConnectionLocked(connID ConnectionID) bool {
 	return d.connectionWithOpenTx != 0 && d.connectionWithOpenTx != connID
 }
@@ -228,13 +227,36 @@ func IsQueryThatAffectsClaim(query string) bool {
 }
 
 // ClaimOpenTransaction records that the given connection is starting a user transaction (BEGIN).
-// Nested BEGIN on the same connection is allowed; returns ErrOnlyOneTransactionAtATime only
-// when a different connection already has an open transaction.
+// Nested BEGIN on the same connection is allowed; while a different connection has an open
+// transaction it waits up to BeginWait, then returns ErrOnlyOneTransactionAtATime.
+// Caller must not hold any session lock: the other connection needs them to finish.
 func (d *realSessionDB) ClaimOpenTransaction(connID ConnectionID) error {
+	timeout := time.NewTimer(BeginWait)
+	defer timeout.Stop()
+	for {
+		released := d.tryClaimOpenTransaction(connID)
+		if released == nil {
+			return nil
+		}
+		select {
+		case <-released:
+		case <-timeout.C:
+			return ErrOnlyOneTransactionAtATime
+		case <-d.contextOrBackground().Done():
+			return ErrOnlyOneTransactionAtATime
+		}
+	}
+}
+
+// tryClaimOpenTransaction claims and returns nil, or returns the channel closed when the current holder ends.
+func (d *realSessionDB) tryClaimOpenTransaction(connID ConnectionID) <-chan struct{} {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.isTransactionHeldByOtherConnectionLocked(connID) {
-		return ErrOnlyOneTransactionAtATime
+		if d.txReleased == nil {
+			d.txReleased = make(chan struct{})
+		}
+		return d.txReleased
 	}
 	d.connectionWithOpenTx = connID
 	d.inUserTx.Store(true)
@@ -254,6 +276,10 @@ func (d *realSessionDB) releaseOpenTransactionLocked(connID ConnectionID) {
 	if d.connectionWithOpenTx == connID {
 		d.connectionWithOpenTx = 0
 		d.inUserTx.Store(false)
+		if d.txReleased != nil {
+			close(d.txReleased)
+			d.txReleased = nil
+		}
 	}
 }
 
@@ -321,23 +347,22 @@ func (d *realSessionDB) handleBegin(testID string, connID ConnectionID) (string,
 		return "", fmt.Errorf("no active transaction: use BeginTx first")
 	}
 
-	if connID != 0 {
-		heldByOther := d.isTransactionHeldByOtherConnection(connID)
-		if heldByOther {
-			return "", ErrOnlyOneTransactionAtATime
-		}
-	}
-
 	if err := d.beginTx(d.contextOrBackground()); err != nil {
 		return "", fmt.Errorf("Failed to Begin a transaction: %w", err)
 	}
 
-	if d.GetSavepointLevel() >= 1 {
+	// Holder and level are read under one lock: another connection may begin or end at any moment.
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if connID != 0 && d.isTransactionHeldByOtherConnectionLocked(connID) {
+		// Its turn comes in ClaimOpenTransaction, after the holder ends: then there is no savepoint left, so this is the first.
+		return "SAVEPOINT " + pgrollbackSavepointPrefix + "1", nil
+	}
+	if d.SavepointLevel >= 1 {
 		return DEFAULT_SELECT_ONE, nil
 	}
 	// Return the next savepoint name without incrementing; level is incremented only when the SAVEPOINT is successfully executed (in query_handler).
-	name := d.GetNextSavepointName()
-	return fmt.Sprintf("SAVEPOINT %s", name), nil
+	return "SAVEPOINT " + d.getNextSavepointNameLocked(), nil
 }
 
 // Exec runs a command in the current transaction. Returns an error if there is no active transaction.

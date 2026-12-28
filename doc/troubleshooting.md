@@ -30,5 +30,5 @@ A sandbox is one transaction on one backend connection, which explains all of th
 | `now()` / `current_timestamp` return the same value in every query | They return the transaction start time. Use `clock_timestamp()` for a moving clock. |
 | Ids keep growing after a rollback | Sequences (`serial`, identity) are not transactional in Postgres. Do not assert on exact ids. |
 | A test hangs; the GUI shows *waiting on lock* | Another sandbox holds a lock on the same rows or table until it ends. End it (`POST /api/sessions/close`) or avoid writing the same rows from parallel tests. |
-| `only one transaction could start a transaction at a time on our pgrollback` | Two connections of the same sandbox both have an open `BEGIN`. Give them separate sandboxes, or let only one open a transaction at a time. |
+| `only one transaction could start a transaction at a time on our pgrollback` | Another connection of the same sandbox kept its `BEGIN` open for longer than `proxy.begin_wait` (30 s; a second `BEGIN` waits that long for its turn). Give them separate sandboxes, or let only one open a transaction at a time. |
 | Queries from several connections of one sandbox wait for each other | They share one backend connection, so they run one after another. Use one sandbox per parallel test. |
