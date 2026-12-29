@@ -4,13 +4,7 @@ Settings are applied in this order, last wins: built-in defaults, then the YAML 
 
 The YAML file is the **first argument**: `pgrollback my.yaml` (there is no `--config` flag). With no argument, pgrollback reads `pgrollback.yaml` next to the executable, and runs on defaults if that file does not exist. A path given as argument that does not exist is an error.
 
-With Docker, environment variables are usually enough. To use a file, mount it and pass its path:
-
-```bash
-docker run -d -p 5433:5433 -v "$PWD/pgrollback.yaml:/pgrollback.yaml" ghcr.io/asfixia/pgrollback /pgrollback.yaml
-```
-
-Inside the Docker image pgrollback listens on all interfaces of the container, on port 5433.
+In a container, environment variables are usually enough. Mounting a config file, Docker Compose and the image details are covered in [docker.md](docker.md).
 
 ## Example
 
@@ -68,7 +62,7 @@ The GUI *Settings* dialog edits the same file.
 
 ## Running as a service
 
-- **Docker:** add `--restart unless-stopped` to `docker run`.
+- **Docker:** `--restart unless-stopped` (or `restart: unless-stopped` in Compose); see [docker.md](docker.md).
 - **Linux:** the binary needs no display. A systemd unit:
 
   ```ini

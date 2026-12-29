@@ -27,7 +27,9 @@ pgrollback is a PostgreSQL proxy. Point your tests and your app at it instead of
 
 ## How it works
 
-Each sandbox (picked by `application_name`) holds one backend connection with one open transaction. pgrollback forwards your SQL into it and translates the transaction commands, so PostgreSQL never receives a `COMMIT`:
+pgrollback wraps everything your app does in one transaction that is never committed. Every connection and every command of a sandbox runs inside it, so the app sees its own changes as if they were saved, and when the sandbox ends they all disappear.
+
+Each sandbox (picked by `application_name`) holds one backend connection with that open transaction. pgrollback forwards your SQL into it and translates the transaction commands, so PostgreSQL never receives a `COMMIT`:
 
 | Client sends | Postgres runs |
 |---|---|
@@ -35,9 +37,9 @@ Each sandbox (picked by `application_name`) holds one backend connection with on
 | `BEGIN` | `SAVEPOINT pgrollback_v_N` (N = nesting level) |
 | `COMMIT` | `RELEASE SAVEPOINT pgrollback_v_N` |
 | `ROLLBACK` | `ROLLBACK TO SAVEPOINT pgrollback_v_N; RELEASE SAVEPOINT pgrollback_v_N` |
-| `COMMIT` / `ROLLBACK` with no open `BEGIN` | nothing |
-| your own `SAVEPOINT` / `RELEASE` / `ROLLBACK TO` | passed through, guarded so an error does not abort the whole sandbox |
-| anything else (`INSERT`, `UPDATE`, `ALTER TABLE`, …) | passed through |
+| `COMMIT` / `ROLLBACK` with no open `BEGIN` | nothing; the client gets a normal success reply, and the sandbox transaction stays open |
+| your own `SAVEPOINT` / `RELEASE` / `ROLLBACK TO` | run inside the sandbox transaction, guarded so an error does not abort the whole sandbox |
+| anything else (`INSERT`, `UPDATE`, `ALTER TABLE`, …) | run as-is inside the sandbox transaction |
 | the sandbox ends | `ROLLBACK` |
 
 The real thing, [examples/playwright-todo](examples/playwright-todo) (Postgres with seed data, pgrollback, a small Node todo app and parallel Playwright tests, all in Docker Compose):
@@ -62,6 +64,8 @@ curl -X POST "http://localhost:5433/api/sessions/close?test_id=demo"            
 Watch it at **http://localhost:5433/**. PowerShell: `$P = "..."`, `curl.exe`, and one line per command.
 
 > **Local and test networks only.** pgrollback accepts any password, has no TLS, and its HTTP API has no authentication.
+
+To add it to your own Docker Compose stack, see the service definition in [doc/docker.md](doc/docker.md).
 
 Without Docker: download the Linux or Windows binary from [Releases](https://github.com/asfixia/pgrollback/releases) and run `pgrollback [config.yaml]` (the Windows `.exe` adds a tray icon), or `go install github.com/asfixia/pgrollback/cmd/pgrollback@latest` (needs a C compiler). Settings: [doc/configuration.md](doc/configuration.md).
 
@@ -126,7 +130,8 @@ Open `http://localhost:5433/` (same port as the proxy). It lists the sandboxes a
 
 ## More
 
-- [doc/configuration.md](doc/configuration.md): config file, environment variables, Docker, running as a service
+- [doc/docker.md](doc/docker.md): the container image, Docker Compose service, config file and history volume
+- [doc/configuration.md](doc/configuration.md): config file, environment variables, running as a service
 - [doc/api.md](doc/api.md): sandbox naming, SQL commands, HTTP API
 - [doc/recipes.md](doc/recipes.md): Jest, Laravel / PHPUnit, GitHub Actions
 - [doc/troubleshooting.md](doc/troubleshooting.md): errors and behaviour inside a sandbox
